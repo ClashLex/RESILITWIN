@@ -1,11 +1,18 @@
-const express  = require('express');
-const cors     = require('cors');
-const http     = require('http');
-const { WebSocketServer } = require('ws');
+import express from 'express';
+import cors from 'cors';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import dotenv from 'dotenv';
+import { WebSocketServer } from 'ws';
+import { fileURLToPath } from 'node:url';
+import { MACHINES as machineConfigs, HISTORY_LIMIT, clamp, createSimulation, vibrationStatus } from '../shared/simulation.mjs';
+import { getMachineHistory, openHistory, telemetryAvailability } from './history.js';
 
+dotenv.config({ path: new URL('.env', import.meta.url), quiet: true });
 
 const app = express();
-app.use(cors());
+const permittedOrigins = process.env.CLIENT_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean);
+app.use(cors(permittedOrigins?.length ? { origin: permittedOrigins } : {}));
 app.use(express.json());
 
 /* ── OpenRouter client ─────────────────────────────────── */
@@ -14,114 +21,82 @@ const OPENROUTER_MODEL   = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-ch
 const OPENROUTER_URL     = 'https://openrouter.ai/api/v1/chat/completions';
 const APP_REFERER        = process.env.APP_REFERER || 'http://localhost:3000';
 const APP_TITLE          = process.env.APP_TITLE   || 'RESILITWIN OS';
+const API_AUTH_TOKEN = process.env.API_AUTH_TOKEN || '';
+const DEVICE_WS_TOKEN = process.env.DEVICE_WS_TOKEN || '';
 
 const SYSTEM_PROMPT_TEMPLATE = `You are ResiliTwin AI, an industrial safety monitoring assistant embedded in a real-time Digital Twin dashboard.
 
-Live system data:
+Operator telemetry snapshot:
 {{SYSTEM_SNAPSHOT}}
 
-Answer questions using actual values from the snapshot — never invent data. Explain sensor readings in practical terms, recommend maintenance actions based on the data, and predict risks. If the status is CRITICAL, lead with a clear warning. Format with **bold** headers, \`code\` for values, and bullet lists.`;
+Treat the freshness field as authoritative: last-known readings are historical, even when they originally came from a device.
+
+Use actual values from the snapshot. Identify the data source and distinguish missing, simulated, and live readings. The remaining-life index is an unvalidated 0–100 heuristic with no units of time; do not predict time to failure or declare equipment safe. If the status is CRITICAL, lead with a clear warning and direct the operator to approved site procedures. Format with **bold** headers, \`code\` for values, and bullet lists.`;
 
 /* ── Sensor simulation state ───────────────────────────── */
-const HISTORY_LIMIT  = 60;
 const DEVICE_TIMEOUT = 5000;
-const MACHINES = ['Motor MK7', 'Compressor CX2', 'Pump PX1'];
+const PROTOTYPE_SOURCES = new Set(['raspberry-pi', 'esp32', 'arduino-esp8266', 'nodemcu-esp8266']);
+const MACHINES = Object.keys(machineConfigs);
 let activeMachine = 'Motor MK7';
 let liveMode              = false;
-let lastDeviceMessageTime = 0;
+const lastDeviceMessageTime = Object.create(null);
+const chatRateBuckets = new Map();
+const CHAT_RATE_LIMIT = 10;
+const CHAT_RATE_WINDOW_MS = 60_000;
 
-function clamp(v, mn, mx) { return Math.min(Math.max(v, mn), mx); }
-function rand(mn, mx)     { return Math.random() * (mx - mn) + mn; }
-
-const machineStates = {
-  'Motor MK7': {
-    vibrationBase: 0.5,
-    history: [],
-    generateSensorData: function() {
-      this.vibrationBase += 0.05 + rand(-0.02, 0.02);
-      if (this.vibrationBase >= 9.5) this.vibrationBase = 0.5;
-      const vibration   = clamp(this.vibrationBase + rand(-0.2, 0.2), 0.5, 9.5);
-      const temperature = clamp(60 + rand(-4, 4) + vibration * 0.4, 45, 85);
-      const voltage     = clamp(228 + rand(-5, 5), 215, 240);
-      const current     = clamp(10.2 + rand(-1.0, 1.0) + vibration * 0.12, 7, 13);
-      const rul         = Math.round(clamp(100 - (vibration / 9.5) * 100, 0, 100) * 1.2);
-      const status      = vibration > 7 ? 'CRITICAL' : vibration >= 4 ? 'WARNING' : 'NORMAL';
-      return {
-        timestamp:   new Date().toISOString(),
-        vibration:   parseFloat(vibration.toFixed(3)),
-        temperature: parseFloat(temperature.toFixed(2)),
-        voltage:     parseFloat(voltage.toFixed(2)),
-        current:     parseFloat(current.toFixed(3)),
-        rul, status,
-        anomaly: vibration > 7,
-      };
+function safeTokenEqual(expected, actual) {
+  if (!expected) return true;
+  if (typeof actual !== 'string') return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(actual);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function requireApiToken(req, res, next) {
+  if (!API_AUTH_TOKEN) return next();
+  const match = /^Bearer\s+(.+)$/i.exec(req.get('authorization') || '');
+  if (!safeTokenEqual(API_AUTH_TOKEN, match?.[1])) return res.status(401).json({ error: 'Unauthorized' });
+  next();
+}
+function consumeChatRate(ip) {
+  const now = Date.now();
+  const bucket = chatRateBuckets.get(ip);
+  if (!bucket || now - bucket.startedAt >= CHAT_RATE_WINDOW_MS) {
+    if (chatRateBuckets.size >= 10_000) {
+      for (const [key, value] of chatRateBuckets) {
+        if (now - value.startedAt >= CHAT_RATE_WINDOW_MS) chatRateBuckets.delete(key);
+      }
+      if (chatRateBuckets.size >= 10_000) chatRateBuckets.clear();
     }
-  },
-  'Compressor CX2': {
-    vibrationBase: 2.2,
-    history: [],
-    generateSensorData: function() {
-      this.vibrationBase += 0.08 + rand(-0.04, 0.04);
-      if (this.vibrationBase >= 9.8) this.vibrationBase = 1.8;
-      const vibration   = clamp(this.vibrationBase + rand(-0.3, 0.3), 1.0, 9.8);
-      const temperature = clamp(74 + rand(-6, 6) + vibration * 0.5, 55, 96);
-      const voltage     = clamp(226 + rand(-6, 6), 210, 240);
-      const current     = clamp(12.8 + rand(-1.5, 1.5) + vibration * 0.18, 9, 16);
-      const rul         = Math.round(clamp(100 - (vibration / 9.8) * 100, 0, 100) * 1.1);
-      const status      = vibration > 7 ? 'CRITICAL' : vibration >= 4 ? 'WARNING' : 'NORMAL';
-      return {
-        timestamp:   new Date().toISOString(),
-        vibration:   parseFloat(vibration.toFixed(3)),
-        temperature: parseFloat(temperature.toFixed(2)),
-        voltage:     parseFloat(voltage.toFixed(2)),
-        current:     parseFloat(current.toFixed(3)),
-        rul, status,
-        anomaly: vibration > 7,
-      };
-    }
-  },
-  'Pump PX1': {
-    vibrationBase: 1.2,
-    history: [],
-    generateSensorData: function() {
-      this.vibrationBase += 0.06 + rand(-0.03, 0.03);
-      if (this.vibrationBase >= 9.6) this.vibrationBase = 0.8;
-      const vibration   = clamp(this.vibrationBase + rand(-0.25, 0.25), 0.8, 9.6);
-      const temperature = clamp(68 + rand(-5, 5) + vibration * 0.45, 50, 92);
-      const voltage     = clamp(230 + rand(-4, 4), 218, 242);
-      const current     = clamp(11.0 + rand(-1.2, 1.2) + vibration * 0.15, 8, 14);
-      const rul         = Math.round(clamp(100 - (vibration / 9.6) * 100, 0, 100) * 1.2);
-      const status      = vibration > 7 ? 'CRITICAL' : vibration >= 4 ? 'WARNING' : 'NORMAL';
-      return {
-        timestamp:   new Date().toISOString(),
-        vibration:   parseFloat(vibration.toFixed(3)),
-        temperature: parseFloat(temperature.toFixed(2)),
-        voltage:     parseFloat(voltage.toFixed(2)),
-        current:     parseFloat(current.toFixed(3)),
-        rul, status,
-        anomaly: vibration > 7,
-      };
-    }
+    chatRateBuckets.set(ip, { startedAt: now, count: 1 });
+    return true;
   }
-};
-
-// Prepopulate histories
-for (const m of MACHINES) {
-  const state = machineStates[m];
-  for (let i = 0; i < HISTORY_LIMIT; i++) {
-    const data = state.generateSensorData();
-    const time = new Date(Date.now() - (HISTORY_LIMIT - i) * 1000);
-    data.timestamp = time.toISOString();
-    state.history.push(data);
-  }
+  if (bucket.count >= CHAT_RATE_LIMIT) return false;
+  bucket.count += 1;
+  return true;
+}
+function deviceIsConnected(machine, now = performance.now()) {
+  return Boolean(lastDeviceMessageTime[machine] && now - lastDeviceMessageTime[machine] < DEVICE_TIMEOUT);
 }
 
+const startup = Date.now();
+const machineStates = new Map(MACHINES.map(machine => {
+  const simulate = createSimulation(machine);
+  const history = Array.from({ length: HISTORY_LIMIT }, (_, i) => simulate(startup - (HISTORY_LIMIT - i) * 1000));
+  return [machine, { history, simulate, anomalyPending: false }];
+}));
+const saveHistory = await openHistory(process.env.TELEMETRY_HISTORY_FILE, machineStates);
+if (saveHistory) setInterval(saveHistory, 5000).unref();
+
 function pushAndBroadcast(machine, data) {
-  const state = machineStates[machine];
+  const state = machineStates.get(machine);
   if (!state) return;
-  state.history.push(data);
+  const timestamp = Date.parse(data.timestamp);
+  const existing = state.history.findIndex(sample => sample.timestamp === data.timestamp);
+  if (existing >= 0) state.history.splice(existing, 1);
+  const index = state.history.findIndex(sample => Date.parse(sample.timestamp) > timestamp);
+  state.history.splice(index < 0 ? state.history.length : index, 0, data);
   if (state.history.length > HISTORY_LIMIT) state.history.shift();
-  const msg = JSON.stringify({ type: 'sensor', data });
+  const msg = JSON.stringify({ type: 'sensor', data, availability: machineAvailability(machine) });
   wss.clients.forEach(c => {
     if (c.readyState === 1 && c.machine === machine) {
       c.send(msg);
@@ -138,16 +113,17 @@ app.get('/api/ai-status', (_, res) => res.json({
 }));
 app.get('/api/history', (req, res) => {
   const machine = req.query.machine || activeMachine;
-  const state = machineStates[machine] || machineStates['Motor MK7'];
-  res.json(state.history);
+  const history = getMachineHistory(machineStates, machine);
+  if (!history) return res.status(400).json({ error: 'Invalid machine' });
+  res.json(history);
 });
 
 app.get('/api/machine', (_, res) => {
   res.json({ activeMachine });
 });
 
-app.post('/api/machine', (req, res) => {
-  const { machineId } = req.body;
+app.post('/api/machine', requireApiToken, (req, res) => {
+  const machineId = req.body?.machineId;
   if (MACHINES.includes(machineId)) {
     activeMachine = machineId;
     console.log(`Active machine set to ${activeMachine}`);
@@ -157,21 +133,43 @@ app.post('/api/machine', (req, res) => {
   }
 });
 
-app.get('/api/mode', (_, res) => {
-  const active = liveMode && (Date.now() - lastDeviceMessageTime < DEVICE_TIMEOUT);
-  res.json({ liveMode, deviceStatus: !liveMode ? 'simulation' : active ? 'connected' : 'disconnected' });
+function machineAvailability(machine) {
+  return telemetryAvailability({
+    liveMode,
+    connected: deviceIsConnected(machine),
+    history: machineStates.get(machine)?.history ?? [],
+  });
+}
+
+function machineMode(machine) {
+  const availability = machineAvailability(machine);
+  return { liveMode, activeMachine, deviceStatus: availability.deviceStatus, availability };
+}
+
+app.get('/api/mode', (req, res) => {
+  const machine = req.query.machine || activeMachine;
+  if (!machineStates.has(machine)) return res.status(400).json({ error: 'Invalid machine' });
+  res.json(machineMode(machine));
 });
 
-app.post('/api/mode', (req, res) => {
-  liveMode = Boolean(req.body.live);
-  res.json({ liveMode });
+app.post('/api/mode', requireApiToken, (req, res) => {
+  const { live, machineId = activeMachine } = req.body ?? {};
+  if (typeof live !== 'boolean' || !machineStates.has(machineId)) return res.status(400).json({ error: 'Invalid mode or machine' });
+  liveMode = live;
+  if (live) activeMachine = machineId;
+  for (const [machine, state] of machineStates) {
+    state.anomalyPending = false;
+    if (!live) delete lastDeviceMessageTime[machine];
+  }
+  res.json(machineMode(machineId));
 });
 
-app.post('/api/trigger-anomaly', (req, res) => {
-  const machine = req.body.machine || req.query.machine || activeMachine;
-  const state = machineStates[machine];
+app.post('/api/trigger-anomaly', requireApiToken, (req, res) => {
+  const machine = req.body?.machine || req.query.machine || activeMachine;
+  if (liveMode) return res.status(409).json({ error: 'Anomaly injection requires simulation mode.' });
+  const state = machineStates.get(machine);
   if (state) {
-    state.vibrationBase = 8.8;
+    state.anomalyPending = true;
     console.log(`Anomaly triggered — vibration spiked for ${machine}`);
     res.json({ ok: true, message: `Anomaly triggered for ${machine}` });
   } else {
@@ -180,31 +178,50 @@ app.post('/api/trigger-anomaly', (req, res) => {
 });
 
 /* ── OpenRouter chat (SSE streaming) ───────────────────── */
-app.post('/api/chat', async (req, res) => {
-  const { message, systemSnapshot } = req.body;
-  if (!message) return res.status(400).json({ error: 'message required' });
-
+app.post('/api/chat', requireApiToken, async (req, res) => {
+  const message = req.body?.message;
+  const systemSnapshot = req.body?.systemSnapshot;
+  if (typeof message !== 'string' || !message.trim() || message.length > 8000) return res.status(400).json({ error: 'message must be a non-empty string of at most 8000 characters' });
   if (!OPENROUTER_API_KEY) {
     return res.status(503).json({ error: 'OPENROUTER_API_KEY is not configured on the server.' });
   }
+  if (!consumeChatRate(req.ip)) return res.status(429).json({ error: 'Too many chat requests. Try again shortly.' });
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
-  res.setHeader('Access-Control-Allow-Origin', '*');
   res.flushHeaders();
 
   const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace(
     '{{SYSTEM_SNAPSHOT}}',
-    JSON.stringify(systemSnapshot || {}, null, 2)
+    () => JSON.stringify(systemSnapshot || {}, null, 2)
   );
 
-  const send = (obj) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
-  const timer = setTimeout(() => { send({ error: 'Request timed out after 30 seconds.' }); res.end(); }, 30000);
+  const send = (obj) => { if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
+  const controller = new AbortController();
+  let clientClosed = false;
+  const onClose = () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      controller.abort();
+    }
+  };
+  const detachCloseHandlers = () => {
+    req.removeListener('aborted', onClose);
+    res.removeListener('close', onClose);
+  };
+  req.on('aborted', onClose);
+  res.on('close', onClose);
+  const timer = setTimeout(() => {
+    send({ error: 'Request timed out after 30 seconds.' });
+    controller.abort();
+    if (!res.writableEnded) res.end();
+  }, 30000);
 
   let upstream;
   try {
     upstream = await fetch(OPENROUTER_URL, {
+      signal: controller.signal,
       method:  'POST',
       headers: {
         'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
@@ -224,24 +241,31 @@ app.post('/api/chat', async (req, res) => {
     });
   } catch (err) {
     clearTimeout(timer);
-    send({ error: `OpenRouter request failed: ${err.message || 'network error'}` });
-    return res.end();
+    detachCloseHandlers();
+    if (!clientClosed && !res.writableEnded) {
+      send({ error: 'OpenRouter request failed.' });
+      return res.end();
+    }
+    return;
   }
 
   if (!upstream.ok || !upstream.body) {
-    clearTimeout(timer);
     let detail = `OpenRouter returned HTTP ${upstream.status}`;
     try { const j = await upstream.json(); detail = j?.error?.message || j?.message || detail; } catch {}
+    clearTimeout(timer);
     send({ error: detail });
-    return res.end();
+    detachCloseHandlers();
+    if (!res.writableEnded) res.end();
+    return;
   }
 
   const reader  = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer    = '';
+  let complete = false;
 
   try {
-    while (true) {
+    stream: while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -253,50 +277,103 @@ app.post('/api/chat', async (req, res) => {
         const line = raw.trim();
         if (!line || !line.startsWith('data:')) continue;
         const payload = line.slice(5).trim();
-        if (payload === '[DONE]') continue;
+        if (payload === '[DONE]') {
+          complete = true;
+          break stream;
+        }
+        let json;
         try {
-          const json = JSON.parse(payload);
-          const delta = json?.choices?.[0]?.delta?.content;
-          if (delta) send({ text: delta });
-        } catch {}
+          json = JSON.parse(payload);
+        } catch { continue; }
+        if (json?.error) throw new Error('Upstream stream error');
+        if (json?.choices?.[0]?.finish_reason) complete = true;
+        const delta = json?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta) send({ text: delta });
       }
     }
     clearTimeout(timer);
-    send({ done: true });
-    res.end();
+    if (!clientClosed && !res.writableEnded) {
+      send(complete ? { done: true } : { error: 'The upstream stream ended before completion.' });
+      res.end();
+    }
   } catch (err) {
     clearTimeout(timer);
-    send({ error: err.message || 'Stream interrupted' });
-    res.end();
+    if (!clientClosed && !res.writableEnded) {
+      send({ error: 'Stream interrupted.' });
+      res.end();
+    }
+  } finally {
+    clearTimeout(timer);
+    detachCloseHandlers();
+    reader.cancel().catch(() => {});
   }
 });
 
 /* ── WebSocket ────────────────────────────────────────── */
+const clientDist = fileURLToPath(new URL('../client/dist/', import.meta.url));
+const assetPages = MACHINES.flatMap(machine => {
+  const root = `/assets/${machine.toLowerCase().replaceAll(' ', '-')}`;
+  return [root, `${root}/live`, `${root}/twin`, `${root}/events`];
+});
+app.use(express.static(clientDist));
+app.get([...assetPages, '/devices', '/settings'], (_, res) => {
+  res.sendFile('index.html', { root: clientDist });
+});
+
 const server = http.createServer(app);
-const wss    = new WebSocketServer({ server });
+const wss    = new WebSocketServer({ server, maxPayload: 4096 });
 
 wss.on('connection', (ws, req) => {
-  const params = new URL(req.url, 'http://localhost').searchParams;
-  const machine = params.get('machine') || activeMachine || 'Motor MK7';
+  const url = new URL(req.url, 'http://localhost');
+  if ((url.pathname !== '/ws' && url.pathname !== '/') ||
+      (req.headers.origin && permittedOrigins?.length && !permittedOrigins.includes(req.headers.origin))) {
+    ws.close(1008, 'Unsupported telemetry connection');
+    return;
+  }
+  const params = url.searchParams;
+  const requestedMachine = params.get('machine');
+  const machine = requestedMachine || activeMachine || 'Motor MK7';
+  if (!machineStates.has(machine)) {
+    ws.close(1008, 'Unknown machine');
+    return;
+  }
   ws.machine = machine;
 
-  const state = machineStates[machine] || machineStates['Motor MK7'];
-  if (state.history.length > 0) {
-    ws.send(JSON.stringify({ type: 'history', data: state.history }));
-  }
+  const state = machineStates.get(machine);
+  ws.send(JSON.stringify({
+    type: 'history',
+    data: state.history,
+    availability: machineAvailability(machine),
+  }));
 
+  const canSendTelemetry = safeTokenEqual(DEVICE_WS_TOKEN, params.get('token') || '');
   ws.on('message', (raw) => {
+    if (!canSendTelemetry) return;
     try {
       const data = JSON.parse(raw.toString());
-      if (data.source) {
-        lastDeviceMessageTime = Date.now();
-        if (liveMode) {
-          const machineData = {
-            ...data,
-            timestamp: new Date().toISOString(),
-          };
-          pushAndBroadcast(activeMachine, machineData);
-        }
+      if (!data || Array.isArray(data) || typeof data !== 'object' ||
+          typeof data.source !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(data.source)) return;
+      const numeric = {};
+      for (const key of ['vibration', 'temperature', 'voltage', 'current', 'rul']) {
+        const value = typeof data[key] === 'number' || (typeof data[key] === 'string' && data[key].trim()) ? Number(data[key]) : NaN;
+        if (!Number.isFinite(value)) return;
+        numeric[key] = value;
+      }
+      if (numeric.vibration < 0 || numeric.vibration > 100 || numeric.temperature < -50 || numeric.temperature > 250 ||
+          numeric.voltage < 0 || numeric.voltage > 1000 || numeric.current < 0 || numeric.current > 1000 || numeric.rul < 0 || numeric.rul > 10000) return;
+      if (liveMode) {
+        lastDeviceMessageTime[machine] = performance.now();
+        const vibration = numeric.vibration;
+        const machineData = {
+          ...numeric,
+          timestamp: new Date().toISOString(),
+          status: vibrationStatus(vibration),
+          anomaly: vibration > 7,
+          source: data.source,
+          dataSource: data.dataSource === 'device-demo' || PROTOTYPE_SOURCES.has(data.source.toLowerCase()) ? 'device-demo' : 'device',
+        };
+        machineData.rul = clamp(machineData.rul, 0, 100);
+        pushAndBroadcast(machine, machineData);
       }
     } catch {}
   });
@@ -305,14 +382,17 @@ wss.on('connection', (ws, req) => {
 });
 
 setInterval(() => {
-  MACHINES.forEach(m => {
-    const isActive = (m === activeMachine);
-    const isLive = liveMode && (Date.now() - lastDeviceMessageTime < DEVICE_TIMEOUT);
-    if (!isActive || !isLive) {
-      const data = machineStates[m].generateSensorData();
+  for (const [m, state] of machineStates) {
+    if (!liveMode) {
+      const data = state.simulate(Date.now(), state.anomalyPending);
+      state.anomalyPending = false;
       pushAndBroadcast(m, data);
     }
-  });
+    const msg = JSON.stringify({ type: 'status', availability: machineAvailability(m) });
+    wss.clients.forEach(c => {
+      if (c.readyState === 1 && c.machine === m) c.send(msg);
+    });
+  }
 }, 1000);
 
 const PORT = process.env.PORT || 3001;

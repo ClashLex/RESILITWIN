@@ -1,0 +1,31 @@
+.instrument-disclosure h2 { margin: 0; font-size: 14px; }
+.instrument-disclosure-trigger {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px;
+  min-height: 52px; background: transparent; border: 0; border-radius: inherit; color: var(--text);
+  text-align: left; font-weight: 800;
+}
+.instrument-disclosure-trigger:hover { color: var(--accent); }
+.instrument-disclosure-trigger small { color: var(--muted); font: 500 10px var(--mono); margin-left: auto; white-space: nowrap; }
+.instrument-disclosure-icon {
+  display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 7px;
+  background: var(--soft-accent); color: var(--accent); border: 1px solid var(--line);
+}
+.instrument-disclosure-chevron { margin-left: auto; color: var(--muted); transition: transform .15s; }
+.instrument-disclosure-trigger small + .instrument-disclosure-chevron { margin-left: 0; }
+.instrument-disclosure-trigger[aria-expanded="true"] .instrument-disclosure-chevron { transform: rotate(180deg); }
+.instrument-disclosure-body { border-top: 1px solid var(--line); padding-top: 10px; }
+
+.instrument-slider { min-width: 0; color: var(--text); }
+.instrument-slider-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.instrument-slider-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 11px; }
+.instrument-slider-label svg, .instrument-slider-value { color: var(--accent); }
+.instrument-slider-value { font: 600 11px var(--mono); white-space: nowrap; }
+.instrument-slider-control { min-height: 44px; width: 100%; border-radius: 6px; }
+.instrument-slider-control:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.instrument-slider-control[data-disabled] { opacity: .5; }
+.instrument-slider-limits { display: flex; justify-content: space-between; color: var(--muted); font: 500 9px var(--mono); }
+
+.instrument-field { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); }
+.instrument-field input { flex: 1; min-width: 0; width: 100%; }
+.instrument-field button { flex: 0 0 auto; }
+.instrument-field input::-webkit-search-cancel-button { display: none; }

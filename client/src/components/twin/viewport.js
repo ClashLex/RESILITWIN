@@ -1,0 +1,429 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createModelContext } from './modelContext.js';
+import { createViewportLoop } from './renderLoop.js';
+
+export const DEFAULT_ZOOM = 42;
+const DEFAULT_PHI = 1.13;
+const ORBIT_RESUME_MS = 1200;
+const ORBIT_SPEED = 0.24;
+const MAX_DRAWING_PIXELS = 2_000_000;
+const SHAFT_SPEED = { NORMAL: 1.25, WARNING: 1, CRITICAL: 0.7 };
+const BEACON = { NORMAL: '#a8a8a8', WARNING: '#d0d0d0', CRITICAL: '#f5f5f5' };
+
+function studioEnvironment(renderer) {
+  const room = new RoomEnvironment();
+  const generator = new THREE.PMREMGenerator(renderer);
+  try {
+    return generator.fromScene(room);
+  } finally {
+    generator.dispose();
+    room.dispose();
+  }
+}
+
+function disposeScene(scene) {
+  const geometries = new Set();
+  const materials = new Set();
+  scene.traverse(object => {
+    if (object.isInstancedMesh) object.dispose();
+    if (object.shadow) object.shadow.dispose();
+    if (object.geometry) geometries.add(object.geometry);
+    if (object.material) {
+      for (const material of [object.material].flat()) materials.add(material);
+    }
+  });
+  geometries.forEach(geometry => geometry.dispose());
+  materials.forEach(material => material.dispose());
+}
+
+export function createEquipmentViewport(container, meta, initial, { onZoom, onReady, onFailure }) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  const scene = new THREE.Scene();
+  const canvas = renderer.domElement;
+  const labelLayer = document.createElement('div');
+  const cleanup = [];
+  let environment;
+  let disposed = false;
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    cleanup.reverse().forEach(release => release());
+    scene.environment = null;
+    environment?.dispose();
+    disposeScene(scene);
+    renderer.dispose();
+    renderer.forceContextLoss();
+    canvas.remove();
+    labelLayer.remove();
+  }
+
+  try {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    environment = studioEnvironment(renderer);
+    scene.environment = environment.texture;
+    scene.environmentIntensity = 0.55;
+    scene.background = new THREE.Color('#161616');
+    scene.fog = new THREE.Fog('#161616', 15, 31);
+
+    const root = new THREE.Group();
+    const rotor = new THREE.Group();
+    root.add(rotor);
+    scene.add(root);
+    const model = createModelContext({ root, rotor, dark: initial.theme === 'dark' });
+    meta.build(model);
+    const bounds = new THREE.Box3().setFromObject(root);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const corners = [bounds.min.x, bounds.max.x].flatMap(x =>
+      [bounds.min.y, bounds.max.y].flatMap(y =>
+        [bounds.min.z, bounds.max.z].map(z => new THREE.Vector3(x, y, z).sub(center))));
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(64, 64),
+      new THREE.MeshStandardMaterial({ color: '#252525', roughness: 0.94 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1.505;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const key = new THREE.DirectionalLight('#ffffff', 2.15);
+    key.position.set(4, 8, 5);
+    key.castShadow = true;
+    const shadowSize = container.clientWidth < 600 ? 512 : 1024;
+    key.shadow.mapSize.set(shadowSize, shadowSize);
+    key.shadow.camera.left = key.shadow.camera.bottom = -4.5;
+    key.shadow.camera.right = key.shadow.camera.top = 4.5;
+    key.shadow.camera.far = 22;
+    key.shadow.camera.updateProjectionMatrix();
+    key.shadow.normalBias = 0.025;
+    key.shadow.radius = 2;
+    key.shadow.autoUpdate = false;
+    key.shadow.needsUpdate = true;
+    const rim = new THREE.DirectionalLight('#eeeeee', 1.3);
+    rim.position.set(-5, 4, -5);
+    scene.add(key, rim, new THREE.HemisphereLight('#dddddd', '#6a6a6a', 0.55));
+
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 120);
+    const direction = new THREE.Vector3();
+    const viewRight = new THREE.Vector3();
+    const viewUp = new THREE.Vector3();
+    const target = center.clone();
+    const world = new THREE.Vector3();
+    const projected = new THREE.Vector3();
+    const raycaster = new THREE.Raycaster();
+    const labels = meta.parts.map(({ id, label }) => {
+      const element = document.createElement('span');
+      element.className = 'rt3d-label';
+      element.textContent = label;
+      element.hidden = true;
+      labelLayer.append(element);
+      return { ...model.anchors.find(anchor => anchor.id === id), id, element };
+    });
+    let width = 0;
+    let height = 0;
+    let zoom = DEFAULT_ZOOM;
+    let theta = meta.viewingAngle;
+    let phi = DEFAULT_PHI;
+    let focus = null;
+    let settings;
+    let elapsed = 0;
+    let lastFrame;
+    let moving = false;
+    let orbitTimer;
+    let orbitResumeAt = 0;
+    let inView = false;
+    let visible = false;
+    let ready = false;
+    let lost = false;
+    let cameraDirty = true;
+    let labelsDirty = true;
+    const pointers = new Map();
+
+    function render(timestamp) {
+      if (lost || !width || !height) return false;
+      const delta = lastFrame === undefined ? 0 : Math.min((timestamp - lastFrame) / 1000, 0.05);
+      lastFrame = timestamp;
+      const animate = settings.running && !settings.reducedMotion;
+      if (animate) {
+        elapsed += delta;
+        rotor.rotation.x = (rotor.rotation.x + SHAFT_SPEED[settings.status] * delta) % (2 * Math.PI);
+      }
+      // Illustrative response to the current sample only; no measured displacement or shaft speed.
+      const vibration = animate && !settings.stale ? THREE.MathUtils.clamp((settings.vibration - 2.5) / 7.5, 0, 1) * 0.012 : 0;
+      const offset = Math.sin(elapsed * 22) * vibration;
+      if ((animate && delta > 0) || root.position.x !== offset) key.shadow.needsUpdate = true;
+      root.position.x = offset;
+      const orbit = settings.autoOrbit && !pointers.size && performance.now() >= orbitResumeAt;
+      if (orbit) {
+        theta += delta * ORBIT_SPEED;
+        cameraDirty = true;
+      }
+      if (cameraDirty) positionCamera();
+      if (cameraDirty || labelsDirty) {
+        updateLabels();
+        cameraDirty = labelsDirty = false;
+      }
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        lost = true;
+        onFailure();
+        return false;
+      }
+      if (!ready) {
+        ready = true;
+        onReady();
+      }
+      moving = animate || orbit;
+      if (!moving) lastFrame = undefined;
+      return moving;
+    }
+
+    function positionCamera() {
+      direction.set(Math.sin(phi) * Math.sin(theta), Math.cos(phi), Math.sin(phi) * Math.cos(theta));
+      viewRight.crossVectors(camera.up, direction).normalize();
+      viewUp.crossVectors(direction, viewRight);
+      const vertical = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const horizontal = vertical * camera.aspect;
+      const fit = Math.max(...corners.map(corner => corner.dot(direction) + Math.max(
+        Math.abs(corner.dot(viewRight)) / horizontal, Math.abs(corner.dot(viewUp)) / vertical,
+      )));
+      const scale = THREE.MathUtils.lerp(1.13, 0.57, (zoom - DEFAULT_ZOOM) / (100 - DEFAULT_ZOOM));
+      const distance = focus
+        ? Math.max(2.7, 1.05 / Math.min(horizontal, vertical)) * scale
+        : fit * scale;
+      camera.position.copy(target).addScaledVector(direction, distance);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+    }
+
+    function updateLabels() {
+      root.updateMatrixWorld(true);
+      const occupied = [];
+      for (const entry of labels) {
+        const { id, element, position, normal } = entry;
+        const selected = id === focus?.id;
+        element.toggleAttribute('data-selected', selected);
+        element.hidden = true;
+        if (!settings.callouts || (focus && !selected) || !position) continue;
+        world.copy(position).add(root.position);
+        projected.copy(world).project(camera);
+        if (Math.abs(projected.z) >= 1 || Math.abs(projected.x) > 0.96 || Math.abs(projected.y) > 0.9) continue;
+
+        if (!selected) {
+          const toCamera = direction.copy(camera.position).sub(world);
+          if (normal.dot(toCamera) <= 0) continue;
+          const distance = toCamera.length();
+          raycaster.set(camera.position, toCamera.normalize().negate());
+          raycaster.far = Math.max(0, distance - 0.16);
+          if (raycaster.intersectObject(root, true).length) continue;
+        }
+
+        const x = (projected.x * 0.5 + 0.5) * width;
+        const y = (0.5 - projected.y * 0.5) * height;
+        element.hidden = false;
+        const halfWidth = element.offsetWidth / 2;
+        const left = THREE.MathUtils.clamp(x, halfWidth + 4, width - halfWidth - 4);
+        const top = y - element.offsetHeight - 14;
+        const box = { left: left - halfWidth, right: left + halfWidth, top, bottom: y + 4 };
+        if (top < 4 || occupied.some(other => box.left < other.right && box.right > other.left
+          && box.top < other.bottom && box.bottom > other.top)) {
+          element.hidden = true;
+          continue;
+        }
+        occupied.push(box);
+        element.style.setProperty('--label-anchor', `${halfWidth + x - left}px`);
+        element.style.transform = `translate3d(${left}px, ${top}px, 0) translateX(-50%)`;
+      }
+    }
+
+    const loop = createViewportLoop(render);
+    loop.setVisible(false);
+    cleanup.push(loop.dispose, () => clearTimeout(orbitTimer));
+
+    function armOrbit() {
+      clearTimeout(orbitTimer);
+      if (!visible || !settings.autoOrbit || pointers.size) return;
+      const wait = orbitResumeAt - performance.now();
+      if (wait > 0) orbitTimer = setTimeout(armOrbit, Math.ceil(wait));
+      else loop.invalidate();
+    }
+
+    function interact() {
+      orbitResumeAt = performance.now() + ORBIT_RESUME_MS;
+      cameraDirty = true;
+      armOrbit();
+      loop.invalidate();
+    }
+
+    function setZoom(value) {
+      zoom = THREE.MathUtils.clamp(value, 0, 100);
+      onZoom(Math.round(zoom));
+      interact();
+    }
+
+    function focusOn(id) {
+      focus = labels.find(label => label.id === id && label.position) ?? null;
+      if (focus) {
+        target.copy(focus.position);
+        const { x, y, z } = focus.normal;
+        theta = Math.hypot(x, z) > 0.1 ? Math.atan2(x, z) + 0.16 : meta.viewingAngle;
+        phi = THREE.MathUtils.clamp(Math.acos(y) - 0.12, 0.35, 1.48);
+      } else {
+        target.copy(center);
+        theta = meta.viewingAngle;
+        phi = DEFAULT_PHI;
+      }
+      setZoom(DEFAULT_ZOOM);
+    }
+
+    function update(next) {
+      const previous = settings;
+      settings = next;
+      const themeChanged = next.theme !== previous?.theme;
+      const conditionChanged = next.status !== previous?.status || next.stale !== previous?.stale;
+      const wireframeChanged = next.wireframe !== previous?.wireframe;
+      const focusChanged = next.focusPart !== previous?.focusPart;
+      const orbitChanged = next.autoOrbit !== previous?.autoOrbit;
+      const motionChanged = next.running !== previous?.running || next.reducedMotion !== previous?.reducedMotion || orbitChanged;
+      const calloutsChanged = next.callouts !== previous?.callouts;
+      if (themeChanged) {
+        const dark = next.theme === 'dark';
+        for (const entry of model.paletteMats) entry.mat.color.set(dark ? entry.dark : entry.light);
+        scene.environmentIntensity = dark ? 0.6 : 0.47;
+      }
+      if (conditionChanged) {
+        const color = new THREE.Color(BEACON[next.status]);
+        for (const lens of model.statusMats) {
+          lens.color.copy(color);
+          lens.emissive.copy(color);
+          lens.emissiveIntensity = next.stale ? 0.08 : 0.32;
+        }
+      }
+      if (wireframeChanged) {
+        model.wireMats.forEach(material => { material.wireframe = next.wireframe; });
+        key.shadow.needsUpdate = true;
+      }
+      if (calloutsChanged) labelsDirty = true;
+      if (focusChanged && (next.focusPart || previous?.focusPart)) focusOn(next.focusPart);
+      if (orbitChanged) {
+        orbitResumeAt = 0;
+        armOrbit();
+      }
+      if (themeChanged || conditionChanged || wireframeChanged || focusChanged || motionChanged || calloutsChanged) {
+        if (!moving) lastFrame = undefined;
+        loop.invalidate();
+      }
+    }
+
+    function listen(element, type, handler, options) {
+      element.addEventListener(type, handler, options);
+      cleanup.push(() => element.removeEventListener(type, handler, options));
+    }
+
+    listen(canvas, 'webglcontextlost', event => {
+      event.preventDefault();
+      lost = true;
+      loop.dispose();
+      onFailure();
+    });
+    listen(canvas, 'pointerdown', event => {
+      if (event.button !== 0 || pointers.size >= 2) return;
+      if (event.pointerType === 'mouse') container.focus({ preventScroll: true });
+      canvas.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      interact();
+    });
+    listen(canvas, 'pointermove', event => {
+      const previous = pointers.get(event.pointerId);
+      if (!previous) return;
+      const next = { x: event.clientX, y: event.clientY };
+      if (pointers.size === 1) {
+        theta -= (next.x - previous.x) * 0.006;
+        phi = THREE.MathUtils.clamp(phi + (next.y - previous.y) * 0.006, 0.28, 1.52);
+        interact();
+      } else {
+        const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)[1];
+        const before = Math.hypot(previous.x - other.x, previous.y - other.y);
+        const after = Math.hypot(next.x - other.x, next.y - other.y);
+        if (before > 0 && after > 0) setZoom(zoom + Math.log(after / before) * 100);
+      }
+      pointers.set(event.pointerId, next);
+    });
+    const releasePointer = event => {
+      if (pointers.delete(event.pointerId)) interact();
+    };
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(canvas, type, releasePointer);
+    listen(canvas, 'wheel', event => {
+      if (document.activeElement !== container || event.ctrlKey || event.metaKey || !event.deltaY) return;
+      const nextZoom = THREE.MathUtils.clamp(zoom - event.deltaY * (event.deltaMode === 1 ? 1.6 : 0.11), 0, 100);
+      if (nextZoom === zoom) return;
+      event.preventDefault();
+      setZoom(nextZoom);
+    }, { passive: false });
+
+    function syncVisibility() {
+      visible = inView && !document.hidden && !lost;
+      if (!visible) pointers.clear();
+      lastFrame = undefined;
+      loop.setVisible(visible);
+      armOrbit();
+    }
+    const intersection = new IntersectionObserver(entries => {
+      inView = entries.some(entry => entry.isIntersecting);
+      syncVisibility();
+    });
+    intersection.observe(container);
+    cleanup.push(() => intersection.disconnect());
+    listen(document, 'visibilitychange', syncVisibility);
+
+    const resize = new ResizeObserver(() => {
+      width = container.clientWidth;
+      height = container.clientHeight;
+      if (!width || !height) return;
+      const pixelRatio = Math.min(
+        window.devicePixelRatio || 1,
+        width < 600 ? 1.5 : 2,
+        Math.sqrt(MAX_DRAWING_PIXELS / (width * height)),
+      );
+      renderer.setDrawingBufferSize(width, height, pixelRatio);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      cameraDirty = true;
+      loop.invalidate();
+    });
+    resize.observe(container);
+    cleanup.push(() => resize.disconnect());
+
+    update(initial);
+    canvas.setAttribute('aria-hidden', 'true');
+    labelLayer.className = 'rt3d-labels';
+    labelLayer.setAttribute('aria-hidden', 'true');
+    container.append(canvas, labelLayer);
+    return {
+      dispose, update, setZoom, interact,
+      reset: () => focusOn(null),
+      handleKey(keyName) {
+        switch (keyName) {
+          case 'ArrowLeft': theta += 0.16; break;
+          case 'ArrowRight': theta -= 0.16; break;
+          case 'ArrowUp': phi = Math.max(0.28, phi - 0.16); break;
+          case 'ArrowDown': phi = Math.min(1.52, phi + 0.16); break;
+          case '+':
+          case '=': setZoom(zoom + 6); return true;
+          case '-': setZoom(zoom - 6); return true;
+          default: return false;
+        }
+        interact();
+        return true;
+      },
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}

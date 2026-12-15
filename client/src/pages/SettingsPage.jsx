@@ -1,130 +1,97 @@
-import React from 'react';
+import React, { useState } from 'react';
+import ActionButton from '../components/ActionButton.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import Icon from '../components/Icon.jsx';
+import DeviceModeToggle from '../components/DeviceModeToggle.jsx';
+import OperatorAccess from './OperatorAccess.jsx';
+import './settings-controls.css';
 
-const MACHINES = ['Motor MK7', 'Compressor CX2', 'Pump PX1'];
+const themes = [
+  { value: 'light', title: 'Light', icon: 'sun', detail: 'Bright surfaces' },
+  { value: 'dark', title: 'Dark', icon: 'moon', detail: 'Dim surfaces' },
+  { value: 'system', title: 'System', icon: 'monitor', detail: 'Follow device' },
+];
 
-export default function SettingsPage({ machine, onChangeMachine, liveMode, onToggleLiveMode, deviceStatus }) {
-  const { theme, toggleTheme } = useTheme();
-  const isDark = theme === 'dark';
+function Panel({ number, title, icon, children }) {
+  return (
+    <section className="settings-panel surface" aria-labelledby={`settings-title-${number}`}>
+      <header className="settings-panel-heading">
+        <span className="settings-panel-icon"><Icon name={icon} size={19} /></span>
+        <h2 id={`settings-title-${number}`}>{title}</h2>
+      </header>
+      <div className="settings-panel-content">{children}</div>
+    </section>
+  );
+}
+
+export default function SettingsPage({ machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave }) {
+  const { theme, appearance, setAppearance } = useTheme();
+  const [confirmReload, setConfirmReload] = useState(false);
+  const connected = deviceStatus === 'connected';
+  const deviceText = connected ? 'Receiving device samples' : liveMode ? 'Waiting for device samples' : 'Server simulation active';
 
   return (
-    <div className="config-page">
+    <div className="instrument-settings">
+      <header className="workspace-heading settings-heading">
+        <div>
+          <h1>Preferences</h1>
+          <p>Configure this workspace’s appearance, data mode, and operator session.</p>
+        </div>
+      </header>
 
-      {/* ── Appearance ─────────────────────────────── */}
-      <div className="config-section">
-        <div className="config-section-title">Appearance</div>
+      <div className="settings-sections">
+        <Panel number="01" icon="monitor" title="Appearance">
+          <p className="settings-panel-copy">Choose a display mode. System follows your device preference; the current effective theme is {theme}.</p>
+          <fieldset className="settings-choices settings-theme-choices">
+            <legend className="visually-hidden">Appearance</legend>
+            {themes.map(option => (
+              <label key={option.value} className="settings-theme-choice">
+                <input type="radio" name="appearance" value={option.value} checked={appearance === option.value}
+                  onChange={() => setAppearance(option.value)} />
+                <span className="settings-choice-label">
+                  <span className="settings-theme-icon"><Icon name={option.icon} size={17} /></span>
+                  <span><strong>{option.title}</strong><small>{option.detail}</small></span>
+                  <span className="settings-choice-mark" aria-hidden="true"><Icon name="check" size={13} /></span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </Panel>
 
-        <div className="config-row">
-          <div className="config-row-label">
-            <span className="config-row-icon">{isDark ? '🌙' : '☀️'}</span>
+        <Panel number="02" icon="signal" title="Device and server mode">
+          <p className="settings-panel-copy">Choose live device readings or server simulation for all assets. Devices that connect without specifying an asset use the target shown below.</p>
+          <div className="settings-ingest">
             <div>
-              <div className="config-row-name">{isDark ? 'Dark Mode' : 'Light Mode'}</div>
-              <div className="config-row-sub">Changes the visual theme of the entire app</div>
+              <strong>Live device mode</strong>
+              <small className="settings-mode-context">Current asset: {machine}</small>
+              <small role="status">{modeBusy ? 'Applying change…' : deviceText}</small>
             </div>
-          </div>
-          <button
-            className={`theme-pill-toggle ${isDark ? 'theme-pill-dark' : 'theme-pill-light'}`}
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-          >
-            <span className="theme-pill-moon">🌙</span>
-            <span className="theme-pill-knob" />
-            <span className="theme-pill-sun">☀️</span>
-          </button>
-        </div>
-
-        {/* Theme preview swatches */}
-        <div className="theme-preview-row">
-          <div
-            className={`theme-swatch ${isDark ? 'theme-swatch-active' : ''}`}
-            onClick={() => isDark || toggleTheme()}
-          >
-            <div className="theme-swatch-preview theme-swatch-dark">
-              <div className="swatch-bar" /><div className="swatch-card" /><div className="swatch-card" />
-            </div>
-            <div className="theme-swatch-label">
-              {isDark && <span className="theme-swatch-check">✓</span>}
-              Dark
-            </div>
-          </div>
-          <div
-            className={`theme-swatch ${!isDark ? 'theme-swatch-active' : ''}`}
-            onClick={() => isDark && toggleTheme()}
-          >
-            <div className="theme-swatch-preview theme-swatch-light">
-              <div className="swatch-bar swatch-bar-light" /><div className="swatch-card swatch-card-light" /><div className="swatch-card swatch-card-light" />
-            </div>
-            <div className="theme-swatch-label">
-              {!isDark && <span className="theme-swatch-check">✓</span>}
-              Light
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Machine ────────────────────────────────── */}
-      <div className="config-section">
-        <div className="config-section-title">Active Machine</div>
-        {MACHINES.map(m => (
-          <label key={m} className="config-radio-row">
-            <input
-              type="radio"
-              name="machine"
-              value={m}
-              checked={machine === m}
-              onChange={() => onChangeMachine(m)}
-              className="config-radio"
+            <DeviceModeToggle
+              liveMode={liveMode}
+              modeBusy={modeBusy}
+              onToggleLiveMode={onToggleLiveMode}
             />
-            <span className="config-radio-label">{m}</span>
-            {machine === m && <span className="config-radio-check">✓</span>}
-          </label>
-        ))}
-      </div>
+          </div>
+        </Panel>
 
-      {/* ── Data Source ────────────────────────────── */}
-      <div className="config-section">
-        <div className="config-section-title">Data Source</div>
-        <div className="config-row">
-          <div className="config-row-label">
-            <span className="config-row-icon">📡</span>
+        <Panel number="03" icon="shield" title="Session access">
+          <OperatorAccess onSave={onTokenSave} />
+          <div className="settings-session">
             <div>
-              <div className="config-row-name">Live Device Mode</div>
-              <div className="config-row-sub">{liveMode ? 'Reading from hardware device' : 'Using simulated sensor data'}</div>
+              <h3>Refresh workspace</h3>
+              <p className="settings-panel-copy">Reloading refreshes the connection and clears the assistant conversation. Your current page and asset stay selected.</p>
+            </div>
+            <div className="settings-session-actions">
+              {confirmReload ? <>
+                <ActionButton className="button" onClick={() => window.location.reload()}><Icon name="reload" size={16} /> Confirm reload</ActionButton>
+                <ActionButton className="button" onClick={() => setConfirmReload(false)}>Cancel</ActionButton>
+              </> : (
+                <ActionButton className="button" onClick={() => setConfirmReload(true)}><Icon name="reload" size={16} /> Reload workspace</ActionButton>
+              )}
             </div>
           </div>
-          <button
-            className={`toggle-switch ${liveMode ? 'toggle-on' : ''}`}
-            onClick={onToggleLiveMode}
-            aria-label="Toggle live mode"
-          >
-            <span className="toggle-knob" />
-          </button>
-        </div>
-        <div className="config-connection-status">
-          <span className={`status-dot ${deviceStatus === 'connected' ? 'dot-live' : deviceStatus === 'disconnected' ? 'dot-err' : 'dot-sim'}`} />
-          <span className="config-row-sub" style={{ marginLeft: 6 }}>
-            {deviceStatus === 'simulation' ? 'Simulation running'
-             : deviceStatus === 'connected' ? 'Live device connected'
-             : 'Waiting for device…'}
-          </span>
-        </div>
+        </Panel>
       </div>
-
-      {/* ── About ──────────────────────────────────── */}
-      <div className="config-section">
-        <div className="config-section-title">About</div>
-        <div className="config-about-card">
-          <div className="config-about-logo">⚙ RESILITWIN OS</div>
-          <div className="config-about-version">v1.0  —  Industrial Safety Monitor</div>
-          <div className="config-about-badge">
-            <span className="config-ai-badge">🤖 Powered by OpenRouter AI</span>
-          </div>
-        </div>
-        <button className="config-danger-btn" onClick={() => window.location.reload()}>
-          🗑 Clear All Data &amp; Reload
-        </button>
-      </div>
-
     </div>
   );
 }

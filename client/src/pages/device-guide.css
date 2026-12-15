@@ -1,0 +1,525 @@
+/* ============================================================
+   RESILITWIN — Device setup playbook (ConnectDevice only)
+   Self-contained companion to ConnectDevice.jsx. Every selector is
+   scoped under .dg-page / .dg- classes so Settings styling in
+   workspace-settings.css is never affected. Strictly black/white/
+   grayscale: colours come only from the shared neutral theme tokens
+   (--surface --surface-raised --line --bg --muted --accent --text
+   --critical --warning --mono) with neutral fallbacks, and routes
+   are told apart by dash pattern + label, never by hue.
+
+   Structure: compact orient strip (current target + link state) →
+   five-step setup sequence → board selection → one board work area
+   (wiring / install / sketch) → go-live switch, setup steps and
+   status verification → troubleshooting.
+   ============================================================ */
+
+.dg-page {
+  --dg-bg: var(--bg, #111111);
+  --dg-surface: var(--surface, #1a1a1a);
+  --dg-raised: var(--surface-raised, #262626);
+  --dg-line: var(--line, rgba(128, 128, 128, 0.32));
+  --dg-text: var(--text, #f2f2f2);
+  --dg-muted: var(--muted, #a6a6a6);
+  --dg-accent: var(--accent, #ffffff);
+  --dg-warning: var(--warning, #d9d9d9);
+  --dg-critical: var(--critical, #b3b3b3);
+  --dg-mono: var(--mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  --dg-serif: Georgia, "Times New Roman", Times, serif;
+
+  background: var(--dg-bg);
+  color: var(--dg-text);
+  font-family: var(--font-main, "Inter", -apple-system, system-ui, sans-serif);
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 28px 56px;
+  letter-spacing: -0.01em;
+}
+
+.dg-page *, .dg-page *::before, .dg-page *::after { box-sizing: border-box; }
+.dg-page figure { margin: 0; }
+.dg-page button { font: inherit; cursor: pointer; }
+.dg-page :focus-visible { outline: 2px solid var(--dg-accent); outline-offset: 2px; }
+/* Keep anchored playbook steps clear of the shell's top bar. */
+.dg-page section[id] { scroll-margin-top: 72px; }
+
+.dg-visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* ── Orient strip: current target + state ─────────────────── */
+.dg-orient {
+  border: 1px solid var(--dg-line);
+  background: var(--dg-surface);
+  animation: dg-rise 0.45s ease both;
+}
+.dg-orient-copy { padding: 20px 22px 0; min-width: 0; }
+.dg-kicker {
+  display: flex; align-items: center; gap: 9px;
+  font-family: var(--dg-mono); font-size: 11px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--dg-muted);
+  margin: 0 0 12px;
+}
+.dg-kicker svg { color: var(--dg-accent); flex-shrink: 0; }
+.dg-title {
+  font-size: clamp(26px, 4vw, 38px); font-weight: 600;
+  letter-spacing: -0.035em; line-height: 1.08; color: var(--dg-text);
+  margin: 0 0 10px; overflow-wrap: anywhere;
+}
+.dg-lede {
+  font-size: 14.5px; line-height: 1.6; color: var(--dg-muted);
+  max-width: 720px; margin: 0;
+}
+.dg-lede strong { color: var(--dg-text); font-weight: 600; }
+
+.dg-readout {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--dg-line);
+  margin-top: 18px;
+}
+.dg-readout-cell { padding: 12px 16px 14px; min-width: 0; border-left: 1px solid var(--dg-line); }
+.dg-readout-cell:first-child { border-left: 0; }
+.dg-readout-label {
+  display: block; font-family: var(--dg-mono); font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--dg-muted);
+  margin-bottom: 6px;
+}
+.dg-readout-value {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13.5px; font-weight: 600; color: var(--dg-text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dg-readout-sub {
+  display: block; font-family: var(--dg-mono); font-size: 10.5px;
+  color: var(--dg-muted); margin-top: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Status is never colour-only: each state keeps its text label and a
+   distinct shape (square / circle / triangle / diamond). */
+.dg-marker { width: 9px; height: 9px; flex-shrink: 0; background: var(--dg-muted); }
+.dg-marker--accent { background: var(--dg-accent); border-radius: 50%; }
+.dg-marker--warning { background: var(--dg-warning); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dg-marker--critical { background: var(--dg-critical); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.dg-st-accent { color: var(--dg-accent); }
+.dg-st-warning { color: var(--dg-warning); }
+.dg-st-critical { color: var(--dg-critical); }
+.dg-st-muted { color: var(--dg-muted); }
+
+/* ── Setup sequence: React Bits Stepper (navigation variant) ──
+   Vendor CSS lives in components/react-bits/Stepper.css; only the
+   monochrome framing + touch sizing for this page live here. Colours
+   come from the --stepper-* vars passed by ConnectDevice.jsx. */
+.dg-sequence { margin-top: 16px; }
+.dg-stepper-nav { width: 100%; }
+.dg-stepper-nav .stepper__track {
+  border: 1px solid var(--dg-line);
+  background: var(--dg-surface);
+}
+.dg-stepper-nav .stepper__segment {
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px;
+}
+.dg-stepper-nav .stepper__segment:hover { border-color: transparent; }
+.dg-stepper-nav .stepper__title { font-size: 12.5px; }
+
+/* ── Sections ─────────────────────────────────────────────── */
+.dg-section {
+  padding: 28px 0; border-bottom: 1px solid var(--dg-line);
+  animation: dg-rise 0.45s ease both;
+}
+.dg-section:last-of-type { border-bottom: 0; }
+.dg-section-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 18px; }
+.dg-section-index {
+  font-family: var(--dg-mono); font-size: 12px; font-weight: 700;
+  letter-spacing: 0.1em; color: var(--dg-accent); flex-shrink: 0;
+}
+.dg-section-title {
+  font-size: 21px; font-weight: 600; letter-spacing: -0.025em;
+  color: var(--dg-text); margin: 0;
+}
+.dg-section-rule { flex: 1; height: 1px; background: var(--dg-line); align-self: center; min-width: 24px; }
+.dg-section-note { font-size: 13.5px; line-height: 1.6; color: var(--dg-muted); max-width: 720px; margin: -8px 0 20px; }
+.dg-subhead {
+  font-family: var(--dg-mono); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-text);
+  margin: 28px 0 12px;
+}
+
+@keyframes dg-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── 01 Board selection tabs ──────────────────────────────── */
+.dg-device-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--dg-line); background: var(--dg-surface);
+}
+.dg-device-tab {
+  display: flex; flex-direction: column; gap: 6px; align-items: stretch;
+  background: transparent; border: 0; border-left: 1px solid var(--dg-line);
+  color: var(--dg-text); text-align: left; padding: 14px 16px 16px;
+  position: relative; min-width: 0; min-height: 48px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.dg-device-tab:first-child { border-left: 0; }
+.dg-device-tab:hover { background: var(--dg-raised); }
+.dg-device-tab.is-active { background: var(--dg-raised); box-shadow: inset 0 3px 0 var(--dg-accent); }
+.dg-device-tab.is-active .dg-plate-svg { color: var(--dg-accent); }
+.dg-device-tab-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.dg-device-code {
+  font-family: var(--dg-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.14em; color: var(--dg-muted);
+}
+.dg-device-tab.is-active .dg-device-code { color: var(--dg-accent); }
+.dg-device-state {
+  font-family: var(--dg-mono); font-size: 9px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-muted);
+  white-space: nowrap;
+}
+.dg-device-tab.is-active .dg-device-state { color: var(--dg-accent); }
+.dg-device-tab .dg-plate-svg {
+  display: block; align-self: center;
+  width: min(100%, 190px); height: auto;
+}
+.dg-device-name { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; color: var(--dg-text); }
+.dg-device-sub {
+  font-family: var(--dg-mono); font-size: 11px; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--dg-muted);
+}
+.dg-device-meta {
+  display: flex; gap: 8px 16px; flex-wrap: wrap; margin-top: auto; padding-top: 8px;
+  border-top: 1px solid var(--dg-line);
+  font-family: var(--dg-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--dg-muted);
+}
+
+/* ── Board work area ──────────────────────────────────────── */
+.dg-workarea {
+  display: block;
+  border: 1px solid var(--dg-line);
+  background: var(--dg-surface);
+  margin-top: 28px;
+}
+.dg-workarea-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px;
+  padding: 13px 22px 11px;
+  border-bottom: 1px solid var(--dg-line); background: var(--dg-raised);
+}
+.dg-workarea-title {
+  display: inline-flex; align-items: center; gap: 9px; min-width: 0;
+  font-size: 14px; font-weight: 700; letter-spacing: 0.01em; color: var(--dg-text);
+}
+.dg-workarea-title svg { color: var(--dg-accent); flex-shrink: 0; }
+.dg-workarea-meta {
+  font-family: var(--dg-mono); font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--dg-muted);
+}
+.dg-workarea-target {
+  flex-basis: 100%; min-width: 0;
+  font-family: var(--dg-mono); font-size: 11.5px; color: var(--dg-muted);
+  overflow-wrap: anywhere;
+}
+.dg-workarea-target code { color: var(--dg-accent); font-weight: 700; }
+.dg-workarea .dg-section { border-bottom: 0; padding-left: 22px; padding-right: 22px; }
+.dg-workarea .dg-section--panel + .dg-section--panel { border-top: 1px solid var(--dg-line); }
+
+/* Identity plates inside the board tabs */
+.dg-plate-svg { color: var(--dg-muted); }
+.dg-plate-accent { stroke: var(--dg-accent); }
+.dg-plate-text {
+  fill: var(--dg-muted); stroke: none;
+  font-family: var(--dg-mono); font-size: 9px; font-weight: 600; letter-spacing: 0.14em;
+}
+
+/* ── 02 Wiring plate + SVG route ──────────────────────────── */
+.dg-plate { border: 1px solid var(--dg-line); background: var(--dg-surface); }
+.dg-plate-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 11px 18px; border-bottom: 1px solid var(--dg-line); background: var(--dg-raised);
+  font-family: var(--dg-mono); font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-muted);
+}
+.dg-plate-head-name { display: inline-flex; align-items: center; gap: 8px; }
+.dg-plate-head-name svg { color: var(--dg-accent); }
+.dg-plate-head strong { color: var(--dg-text); }
+.dg-wire-scroll { overflow-x: auto; padding: 18px; }
+.dg-wire-svg { display: block; min-width: 640px; width: 100%; height: auto; }
+.dg-wire-board { fill: var(--dg-bg); stroke: color-mix(in srgb, var(--dg-muted) 60%, var(--dg-line)); stroke-width: 1.5; }
+.dg-wire-module { fill: var(--dg-raised); stroke: color-mix(in srgb, var(--dg-muted) 55%, var(--dg-line)); stroke-width: 1.5; }
+/* Four routes, told apart by pattern + label only (no hue):
+   SW-420 Signal = solid, DHT22 Data = long dash,
+   VCC = dash-dot, GND = dotted. VCC/GND rails stay physically apart. */
+.dg-wire-route { fill: none; stroke: var(--dg-text); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.dg-wire-route--sw420 { stroke-dasharray: none; stroke-width: 3; }
+.dg-wire-route--dht { stroke-dasharray: 9 4; }
+.dg-wire-route--vcc { stroke-dasharray: 11 3 2 3; stroke-width: 3; }
+.dg-wire-route--gnd { stroke-dasharray: 0.1 5; }
+.dg-wire-dot { fill: var(--dg-text); stroke: var(--dg-bg); stroke-width: 1.5; }
+.dg-wire-svg text {
+  font-family: var(--dg-mono);
+}
+.dg-wire-title { fill: var(--dg-text); font-size: 13px; font-weight: 700; letter-spacing: 0.04em; }
+.dg-wire-sub { fill: var(--dg-muted); font-size: 10.5px; }
+.dg-wire-pin-label { fill: var(--dg-text); font-size: 11.5px; font-weight: 600; }
+.dg-wire-stub {
+  fill: var(--dg-text); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
+  stroke: var(--dg-bg); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round;
+}
+.dg-wire-mod-title { fill: var(--dg-text); font-size: 12px; font-weight: 700; }
+.dg-wiring-notes { margin: 14px 0; padding-inline-start: 20px; color: var(--dg-muted); font-size: 13px; }
+.dg-wiring-notes li + li { margin-block-start: 6px; }
+.dg-wiring-notes strong { color: var(--dg-text); }
+
+/* ── Pin table ────────────────────────────────────────────── */
+.dg-table-wrap { overflow-x: auto; border: 1px solid var(--dg-line); margin-top: 14px; }
+.dg-table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 13px; background: var(--dg-surface); }
+.dg-table th {
+  text-align: left; padding: 11px 16px; background: var(--dg-raised);
+  border-bottom: 1px solid var(--dg-line);
+  font-family: var(--dg-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-muted);
+}
+.dg-table td {
+  padding: 12px 16px; border-bottom: 1px solid var(--dg-line); color: var(--dg-text);
+  font-family: var(--dg-mono); font-size: 12.5px;
+}
+.dg-table tbody tr { transition: background-color 120ms ease; }
+.dg-table tbody tr:hover { background: var(--dg-raised); }
+.dg-table tr:last-child td { border-bottom: 0; }
+.dg-pin-code { color: var(--dg-accent); font-weight: 700; font-family: var(--dg-mono); font-size: 12px; }
+/* Table swatch mirrors the diagram pattern (currentColor = text token). */
+.dg-wire-swatch { display: inline-block; vertical-align: middle; margin-right: 10px; width: 26px; height: 3px; color: var(--dg-text); background: currentColor; }
+.dg-wire-swatch--dht { background: repeating-linear-gradient(90deg, currentColor 0 7px, transparent 7px 11px); }
+.dg-wire-swatch--vcc { background: repeating-linear-gradient(90deg, currentColor 0 9px, transparent 9px 12px, currentColor 12px 14px, transparent 14px 17px); }
+.dg-wire-swatch--gnd { background: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 7px); }
+
+/* ── Code blocks (command + firmware artwork) ─────────────── */
+.dg-code { border: 1px solid var(--dg-line); background: var(--dg-bg); margin: 0; min-width: 0; }
+.dg-code-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 9px 12px 9px 14px; background: var(--dg-raised); border-bottom: 1px solid var(--dg-line);
+}
+.dg-code-art {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: 34px; height: 34px;
+  border: 1px solid var(--dg-line); background: var(--dg-bg); color: var(--dg-accent);
+  transition: color 140ms ease, border-color 140ms ease;
+}
+.dg-code:hover .dg-code-art { border-color: var(--dg-accent); }
+.dg-code-lang {
+  font-family: var(--dg-mono); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-accent);
+}
+.dg-code-label { font-family: var(--dg-mono); font-size: 11px; color: var(--dg-muted); flex: 1; min-width: 120px; }
+.dg-code-scroll { overflow-x: auto; }
+.dg-code pre {
+  margin: 0; padding: 20px 22px; min-width: max-content;
+  font-family: var(--dg-mono); font-size: 12.5px; line-height: 1.65;
+  color: var(--dg-text); background: transparent !important;
+}
+.dg-code pre code { background: transparent !important; font-family: inherit; }
+.dg-code-empty {
+  display: flex; align-items: center; gap: 9px;
+  margin: 0; padding: 18px 20px;
+  font-family: var(--dg-mono); font-size: 12px; color: var(--dg-warning);
+}
+
+/* ── Copy buttons ─────────────────────────────────────────── */
+.dg-copy {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: transparent; border: 1px solid var(--dg-line); color: var(--dg-text);
+  font-family: var(--dg-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 8px 13px; min-height: 44px; flex-shrink: 0;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.dg-copy svg { flex-shrink: 0; }
+.dg-copy:hover:not(:disabled) { border-color: var(--dg-accent); color: var(--dg-accent); }
+.dg-copy.is-done { border-color: var(--dg-accent); color: var(--dg-accent); background: var(--dg-raised); }
+.dg-copy.is-failed { border-color: var(--dg-critical); color: var(--dg-critical); }
+.dg-copy:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ── Hints ────────────────────────────────────────────────── */
+.dg-hint {
+  display: flex; gap: 11px; align-items: flex-start;
+  border: 1px solid var(--dg-line); border-left: 3px solid var(--dg-accent);
+  background: var(--dg-surface);
+  padding: 13px 16px; font-size: 13.5px; line-height: 1.6; color: var(--dg-text);
+  margin-bottom: 14px;
+}
+.dg-hint--plain { border-left-color: var(--dg-muted); color: var(--dg-muted); }
+.dg-hint-icon { color: var(--dg-accent); flex-shrink: 0; margin-top: 3px; }
+.dg-inline-code {
+  font-family: var(--dg-mono); font-size: 0.88em; font-weight: 700; color: var(--dg-accent);
+  background: var(--dg-raised); border: 1px solid var(--dg-line); padding: 1px 7px;
+  white-space: nowrap;
+}
+.dg-panel-note {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 12px 0 0; font-family: var(--dg-mono); font-size: 11px; line-height: 1.55; color: var(--dg-muted);
+}
+.dg-panel-note svg { color: var(--dg-accent); flex-shrink: 0; }
+
+/* ── 05 Callout + mode switch ─────────────────────────────── */
+.dg-callout {
+  display: flex; gap: 16px; align-items: flex-start;
+  border: 1px solid var(--dg-line); border-left: 3px solid var(--dg-accent);
+  background: var(--dg-surface); padding: 16px 18px; margin-bottom: 26px;
+}
+.dg-callout-art {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: 44px; height: 44px;
+  border: 1px solid var(--dg-line); background: var(--dg-bg); color: var(--dg-accent);
+}
+.dg-callout-body { flex: 1; min-width: 0; }
+.dg-callout-body p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--dg-text); }
+.dg-callout-body strong { font-weight: 700; }
+
+.dg-mode-control {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--dg-line);
+}
+.dg-mode-control-label {
+  font-family: var(--dg-mono); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-text);
+}
+
+/* ── 05 Setup timeline ────────────────────────────────────── */
+.dg-timeline { list-style: none; margin: 0; padding: 0; }
+.dg-timeline-step { position: relative; padding: 0 0 22px 66px; }
+.dg-timeline-step:last-child { padding-bottom: 2px; }
+.dg-timeline-step::before {
+  content: ""; position: absolute; left: 21px; top: 50px; bottom: -2px;
+  width: 2px; background: var(--dg-line);
+}
+.dg-timeline-step:last-child::before { display: none; }
+.dg-timeline-node {
+  position: absolute; left: 0; top: 2px;
+  display: grid; place-items: center;
+  width: 44px; height: 44px;
+  border: 1px solid var(--dg-line); background: var(--dg-surface);
+  color: var(--dg-accent);
+  font-family: var(--dg-mono); font-size: 13px; font-weight: 700; letter-spacing: 0.06em;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.dg-timeline-step:hover .dg-timeline-node,
+.dg-timeline-step:focus-within .dg-timeline-node {
+  border-color: var(--dg-accent); background: var(--dg-raised);
+}
+.dg-timeline-card {
+  border: 1px solid var(--dg-line); background: var(--dg-surface);
+  padding: 16px 18px; min-width: 0;
+  transition: border-color 140ms ease;
+}
+.dg-timeline-step:hover .dg-timeline-card,
+.dg-timeline-step:focus-within .dg-timeline-card { border-color: var(--dg-accent); }
+.dg-timeline-step-label {
+  font-family: var(--dg-mono); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--dg-muted);
+  margin-bottom: 6px;
+}
+.dg-step-title { font-size: 15px; font-weight: 600; color: var(--dg-text); margin-bottom: 4px; }
+.dg-step-note { font-size: 13px; line-height: 1.6; color: var(--dg-muted); max-width: 720px; }
+.dg-cmd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 12px; }
+.dg-cmd-icon { color: var(--dg-accent); flex-shrink: 0; }
+.dg-cmd {
+  font-family: var(--dg-mono); font-size: 13px; font-weight: 700; color: var(--dg-accent);
+  border: 1px solid var(--dg-line); background: var(--dg-bg); padding: 9px 14px;
+}
+
+/* ── 05 Verify: status reference ──────────────────────────── */
+.dg-status-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--dg-line); background: var(--dg-surface);
+}
+.dg-status-cell { padding: 18px; border-left: 1px solid var(--dg-line); min-width: 0; }
+.dg-status-cell:first-child { border-left: 0; }
+.dg-status-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.dg-status-label { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
+.dg-status-desc { font-size: 12.5px; line-height: 1.6; color: var(--dg-muted); }
+
+/* ── 06 Troubleshooting accordion ─────────────────────────── */
+.dg-faq { border: 1px solid var(--dg-line); background: var(--dg-surface); }
+.dg-faq-item + .dg-faq-item { border-top: 1px solid var(--dg-line); }
+.dg-faq-title { margin: 0; }
+.dg-faq-head {
+  display: flex; align-items: center; gap: 16px; width: 100%;
+  background: transparent; border: 0; color: var(--dg-text);
+  padding: 17px 18px; min-height: 52px; text-align: left;
+  font-size: 14.5px; font-weight: 500;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.dg-faq-head:hover { color: var(--dg-accent); background: var(--dg-raised); }
+.dg-faq-q { flex: 1; min-width: 0; }
+.dg-faq-chevron { color: var(--dg-accent); flex-shrink: 0; transition: transform 180ms ease; }
+.dg-faq-item.is-open .dg-faq-chevron { transform: rotate(180deg); }
+.dg-faq-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 180ms ease; }
+.dg-faq-item.is-open .dg-faq-body { grid-template-rows: 1fr; }
+.dg-faq-body-inner { overflow: hidden; min-height: 0; }
+.dg-faq-answer {
+  padding: 0 18px 20px; font-size: 13.5px; line-height: 1.65;
+  color: var(--dg-muted); max-width: 760px;
+}
+
+/* ── Colophon ─────────────────────────────────────────────── */
+.dg-colophon {
+  display: flex; justify-content: space-between; gap: 12px 28px; flex-wrap: wrap;
+  padding-top: 20px;
+  font-family: var(--dg-mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--dg-muted);
+}
+
+/* ── Responsive ───────────────────────────────────────────── */
+@media (max-width: 980px) {
+  .dg-status-grid { grid-template-columns: 1fr; }
+  .dg-status-cell { border-left: 0; border-top: 1px solid var(--dg-line); }
+  .dg-status-cell:first-child { border-top: 0; }
+}
+
+@media (max-width: 767px) {
+  .dg-page { padding: 16px 16px 64px; }
+  .dg-orient-copy { padding: 16px 16px 0; }
+  .dg-section { padding: 24px 0; }
+  .dg-workarea .dg-section { padding-left: 16px; padding-right: 16px; }
+  .dg-workarea-head { padding: 12px 16px 10px; }
+  .dg-section-title { font-size: 19px; }
+  .dg-device-tabs { grid-template-columns: 1fr; }
+  .dg-device-tab { border-left: 0; border-top: 1px solid var(--dg-line); }
+  .dg-device-tab:first-child { border-top: 0; }
+  .dg-stepper-nav .stepper__segment { min-height: 44px; padding: 5px 6px; }
+  .dg-timeline-step { padding-left: 54px; }
+  .dg-timeline-step::before { left: 17px; }
+  .dg-timeline-node { width: 36px; height: 36px; font-size: 12px; }
+  .dg-callout { padding: 14px 16px; }
+  .dg-callout-art { width: 38px; height: 38px; }
+  .dg-code pre { font-size: 11.5px; padding: 16px; }
+  .dg-wire-scroll { padding: 12px; }
+  .dg-faq-answer { padding-left: 18px; }
+}
+
+@media (max-width: 560px) {
+  /* 320px: vendor tight-layout drops the labels (aria-labels remain);
+     shrink badges/padding so all five numbered segments stay on one row. */
+  .dg-stepper-nav .stepper__segment { padding: 5px 3px; gap: 4px; flex-direction: column; justify-content: center; }
+  .dg-stepper-nav .stepper__title { white-space: normal; text-align: center; overflow-wrap: anywhere; font-size: 10px; }
+  .dg-stepper-nav .stepper__badge { width: 19px; height: 19px; flex-basis: 19px; font-size: 10px; }
+  .dg-readout { grid-template-columns: 1fr; }
+  .dg-readout-cell { border-left: 0; border-top: 1px solid var(--dg-line); }
+  .dg-readout-cell:first-child { border-top: 0; }
+  .dg-callout-art { display: none; }
+  .dg-code-label { min-width: 0; flex-basis: 100%; order: 3; }
+  .dg-copy { margin-left: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dg-page *, .dg-page *::before, .dg-page *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

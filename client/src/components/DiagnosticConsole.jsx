@@ -1,222 +1,86 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
+import Icon from './Icon.jsx';
+import ActionButton from './ActionButton.jsx';
+import InstrumentSelect from './InstrumentSelect.jsx';
+import InstrumentDisclosure from './InstrumentDisclosure.jsx';
+import { formatTime, sourceLabel } from '../utils/telemetry.js';
 
-const SEVERITY_MAP = {
-  SYS:  { color: 'var(--diag-sys)',  icon: '●' },
-  OK:   { color: 'var(--diag-ok)',   icon: '✓' },
-  WARN: { color: 'var(--diag-warn)', icon: '⚠' },
-  CRIT: { color: 'var(--diag-crit)', icon: '✕' },
-};
+const severityOptions = [
+  { value: 'all', label: 'All severities', icon: 'layers' },
+  { value: 'NORMAL', label: 'Normal', icon: 'shield' },
+  { value: 'WARNING', label: 'Warning', icon: 'alert' },
+  { value: 'CRITICAL', label: 'Critical', icon: 'bolt' },
+  { value: 'CHECK', label: 'Check', icon: 'signal' },
+];
 
-const FILTERS = ['ALL', 'SYS', 'OK', 'WARN', 'CRIT'];
-
-function formatTs(iso) {
-  if (!iso) return '--:--:--';
-  const d = new Date(iso);
-  return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-}
-
-function buildLogEntry(data) {
-  if (!data) return null;
-  const ts = data.timestamp;
-  const entries = [];
-
-  // Vibration
-  if (data.vibration != null) {
-    if (data.vibration > 7) {
-      entries.push({ ts, sev: 'CRIT', msg: `Vibration anomaly detected — ${data.vibration.toFixed(3)} mm/s exceeds safe threshold` });
-    } else if (data.vibration >= 4) {
-      entries.push({ ts, sev: 'WARN', msg: `Vibration transient elevated — ${data.vibration.toFixed(3)} mm/s` });
-    } else {
-      entries.push({ ts, sev: 'SYS', msg: `Vibration nominal: ${data.vibration.toFixed(3)} mm/s` });
-    }
-  }
-
-  // Temperature
-  if (data.temperature != null) {
-    if (data.temperature > 85) {
-      entries.push({ ts, sev: 'CRIT', msg: `Thermal overload — ${data.temperature.toFixed(1)}°C` });
-    } else if (data.temperature > 75) {
-      entries.push({ ts, sev: 'WARN', msg: `Thermal drift detected — ${data.temperature.toFixed(1)}°C` });
-    }
-  }
-
-  // Voltage
-  if (data.voltage != null) {
-    if (data.voltage < 215 || data.voltage > 238) {
-      entries.push({ ts, sev: 'WARN', msg: `Supply voltage out of band — ${data.voltage.toFixed(1)}V` });
-    }
-  }
-
-  // RUL
-  if (data.rul != null && data.rul < 20) {
-    entries.push({ ts, sev: 'CRIT', msg: `Remaining useful life critically low — ${data.rul} days` });
-  }
-
-  // Status transitions
-  if (data.status === 'CRITICAL') {
-    entries.push({ ts, sev: 'CRIT', msg: `STATUS CRITICAL — immediate inspection required` });
-  }
-
-  // Always push at least one heartbeat
-  if (entries.length === 0) {
-    entries.push({ ts, sev: 'OK', msg: `All subsystems nominal — heartbeat OK` });
-  }
-
-  return entries;
-}
-
-export default function DiagnosticConsole({ latest, history }) {
+export default function DiagnosticConsole({ latest, machine, connected }) {
   const [logs, setLogs] = useState([]);
-  const [filter, setFilter] = useState('ALL');
-  const [search, setSearch] = useState('');
   const [paused, setPaused] = useState(false);
-  const [expanded, setExpanded] = useState(true);
-  const scrollRef = useRef(null);
-  const prevTimestampRef = useRef(null);
+  const [query, setQuery] = useState('');
+  const [severity, setSeverity] = useState('all');
 
-  // Generate log entries from new sensor data
   useEffect(() => {
-    if (!latest || paused) return;
-    if (latest.timestamp === prevTimestampRef.current) return;
-    prevTimestampRef.current = latest.timestamp;
-
-    const newEntries = buildLogEntry(latest);
-    if (newEntries) {
-      setLogs(prev => {
-        const next = [...prev, ...newEntries.map((e, i) => ({ ...e, id: Date.now() + i + Math.random() }))];
-        // Keep last 200 entries
-        return next.length > 200 ? next.slice(-200) : next;
-      });
-    }
+    if (paused || !latest) return;
+    const id = `${latest.dataSource}:${latest.timestamp}`;
+    const entry = {
+      id,
+      timestamp: latest.timestamp,
+      status: latest.status,
+      source: sourceLabel(latest.dataSource),
+      text: `Vibration ${latest.vibration.toFixed(2)} mm/s · Temperature ${latest.temperature.toFixed(1)} °C`,
+    };
+    setLogs(previous => previous[0]?.id === id ? previous : [entry, ...previous].slice(0, 200));
   }, [latest, paused]);
 
-  // Auto-scroll
-  useEffect(() => {
-    if (!paused && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [logs, paused]);
-
-  const filteredLogs = useMemo(() => {
-    let result = logs;
-    if (filter !== 'ALL') {
-      result = result.filter(l => l.sev === filter);
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(l => l.msg.toLowerCase().includes(q));
-    }
-    return result;
-  }, [logs, filter, search]);
-
-  const clearLogs = () => setLogs([]);
-
-  const exportLogs = () => {
-    const text = logs.map(l => `[${formatTs(l.ts)}] [${l.sev}] ${l.msg}`).join('\n');
-    const blob = new Blob([text], { type: 'text/plain' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `diagnostics_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.log`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
-  const injectSelfTest = () => {
-    const now = new Date().toISOString();
-    setLogs(prev => [
-      ...prev,
-      { id: Date.now() + 0.1, ts: now, sev: 'SYS',  msg: '── DIAGNOSTIC SELF-TEST INITIATED ──' },
-      { id: Date.now() + 0.2, ts: now, sev: 'SYS',  msg: 'Checking sensor bus integrity...' },
-      { id: Date.now() + 0.3, ts: now, sev: 'OK',   msg: 'Vibration sensor — PASS' },
-      { id: Date.now() + 0.4, ts: now, sev: 'OK',   msg: 'Temperature sensor — PASS' },
-      { id: Date.now() + 0.5, ts: now, sev: 'OK',   msg: 'Voltage rail monitor — PASS' },
-      { id: Date.now() + 0.6, ts: now, sev: 'OK',   msg: 'Current shunt — PASS' },
-      { id: Date.now() + 0.7, ts: now, sev: 'SYS',  msg: 'WebSocket uplink — CONNECTED' },
-      { id: Date.now() + 0.8, ts: now, sev: 'SYS',  msg: '── SELF-TEST COMPLETE — ALL SYSTEMS GO ──' },
-    ]);
-  };
-
-  if (!expanded) {
-    return (
-      <div className="diag-collapsed" onClick={() => setExpanded(true)}>
-        <span className="diag-collapsed-icon">▸</span>
-        <span className="diag-collapsed-label">Diagnostics Terminal</span>
-        <span className="diag-collapsed-count">{logs.length} events</span>
-      </div>
-    );
+  function exportLogs() {
+    const text = logs.map(row => `[${row.timestamp}] [${row.status}] [${row.source}] ${row.text}`).join('\n');
+    const href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = `resilitwin-${machine.replace(/\s+/g, '-').toLowerCase()}.log`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
 
+  function recordDiagnostics() {
+    const timestamp = new Date().toISOString();
+    const entry = {
+      id: `check:${timestamp}`, timestamp, status: 'CHECK', source: 'Console',
+      text: `Link ${connected ? 'connected' : 'unavailable'} · ${latest ? `${sourceLabel(latest.dataSource)} sample received at ${formatTime(latest.timestamp)}` : 'no telemetry received'}`,
+    };
+    setLogs(previous => [entry, ...previous].slice(0, 200));
+  }
+
+  const visible = logs.filter(row => (severity === 'all' || row.status === severity)
+    && `${row.text} ${row.source}`.toLowerCase().includes(query.trim().toLowerCase()));
+
   return (
-    <div className="diag-console">
-      {/* Header */}
-      <div className="diag-header">
-        <div className="diag-header-left">
-          <span className="diag-title-icon">⟩_</span>
-          <span className="diag-title">Diagnostics Terminal</span>
-          <span className="diag-event-count">{filteredLogs.length} events</span>
+    <InstrumentDisclosure title="Diagnostics console" className="console-panel" icon="terminal" meta={`${logs.length} entries`}>
+      <div className="console-toolbar">
+        <div className="instrument-field console-field">
+          <Icon name="search" size={17} />
+          <input type="search" aria-label="Search diagnostics" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search diagnostics" />
+          {query && <ActionButton className="button button-icon" aria-label="Clear search" onClick={() => setQuery('')}><Icon name="close" size={16} /></ActionButton>}
         </div>
-        <div className="diag-header-right">
-          <input
-            className="diag-search"
-            type="text"
-            placeholder="Filter logs…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-          <button className={`diag-btn ${paused ? 'diag-btn-active' : ''}`} onClick={() => setPaused(p => !p)} title={paused ? 'Resume' : 'Pause'}>
-            {paused ? '▶' : '⏸'}
-          </button>
-          <button className="diag-btn" onClick={injectSelfTest} title="Run self-test">
-            ⚡
-          </button>
-          <button className="diag-btn" onClick={exportLogs} title="Export logs">
-            ↓
-          </button>
-          <button className="diag-btn" onClick={clearLogs} title="Clear">
-            ✕
-          </button>
-          <button className="diag-btn" onClick={() => setExpanded(false)} title="Collapse">
-            ▾
-          </button>
-        </div>
+        <InstrumentSelect className="console-filter" label="Filter severity" value={severity} options={severityOptions} onChange={setSeverity} />
+        <ActionButton className="button" onClick={recordDiagnostics}><Icon name="signal" size={16} />Check connection</ActionButton>
+        <ActionButton className="button button-icon" aria-label={paused ? 'Resume log' : 'Pause log'} onClick={() => setPaused(value => !value)}>
+          <Icon name={paused ? 'play' : 'pause'} size={16} />
+        </ActionButton>
+        <ActionButton className="button button-icon" aria-label="Export diagnostics" disabled={!logs.length} onClick={exportLogs}><Icon name="download" size={16} /></ActionButton>
+        <ActionButton className="button button-icon" aria-label="Clear diagnostics" disabled={!logs.length} onClick={() => setLogs([])}><Icon name="trash" size={16} /></ActionButton>
       </div>
-
-      {/* Filter tabs */}
-      <div className="diag-filters">
-        {FILTERS.map(f => (
-          <button
-            key={f}
-            className={`diag-filter-chip ${filter === f ? 'diag-filter-active' : ''}`}
-            onClick={() => setFilter(f)}
-          >
-            {f !== 'ALL' && <span className="diag-filter-dot" style={{ background: SEVERITY_MAP[f]?.color }} />}
-            {f}
-          </button>
-        ))}
-      </div>
-
-      {/* Log stream */}
-      <div className="diag-log-stream" ref={scrollRef}>
-        {filteredLogs.length === 0 ? (
-          <div className="diag-empty">No events matching filter</div>
-        ) : (
-          filteredLogs.map(log => {
-            const sev = SEVERITY_MAP[log.sev] || SEVERITY_MAP.SYS;
-            return (
-              <div key={log.id} className="diag-log-row">
-                <span className="diag-log-ts">{formatTs(log.ts)}</span>
-                <span className="diag-log-sev" style={{ color: sev.color }}>{sev.icon} {log.sev}</span>
-                <span className="diag-log-msg">{log.msg}</span>
-              </div>
-            );
-          })
-        )}
-        {!paused && (
-          <div className="diag-cursor-line">
-            <span className="diag-cursor">█</span>
-          </div>
-        )}
-      </div>
-    </div>
+      {visible.length ? (
+        <ul className="console-rows" tabIndex={0} aria-label="Diagnostic entries">
+          {visible.map(row => <li key={row.id}>
+            <time dateTime={row.timestamp}>{formatTime(row.timestamp)}</time>
+            <span className={`console-severity tone-${row.status.toLowerCase()}`}>
+              <Icon name={severityOptions.find(option => option.value === row.status)?.icon ?? 'info'} size={12} />{row.status}
+            </span>
+            <span>{row.text} <small>· {row.source}</small></span>
+          </li>)}
+        </ul>
+      ) : <p className="console-empty">No matching diagnostic entries.</p>}
+    </InstrumentDisclosure>
   );
 }

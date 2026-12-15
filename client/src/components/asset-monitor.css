@@ -1,0 +1,137 @@
+.asset-monitor { display: grid; gap: 12px; }
+
+/* One investigation surface: readings/trace beside the event list, not two cards. */
+.monitor-workbench {
+  display: grid; grid-template-columns: minmax(0, 2.5fr) minmax(232px, 1fr);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
+}
+.monitor-workbench .signal-panel, .monitor-workbench .event-panel {
+  border: 0; border-radius: 0; background: transparent; padding: 0; overflow: hidden; min-width: 0;
+}
+.monitor-workbench .signal-panel { border-inline-end: 1px solid var(--line); }
+.monitor-workbench .event-panel { display: flex; flex-direction: column; min-height: 0; }
+
+.monitor-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 5px 12px; flex-wrap: wrap; min-height: 45px; padding: 6px 12px; }
+.monitor-panel-head h2 { font-size: 16px; letter-spacing: -.025em; }
+.monitor-panel-head > span { color: var(--muted); font: 500 11px var(--mono); }
+.monitor-panel-head > a { display: inline-flex; align-items: center; min-height: 38px; gap: 5px; color: var(--accent); font-size: 12px; font-weight: 750; white-space: nowrap; }
+
+.sensor-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid var(--line); background: var(--rail); }
+.sensor-strip button {
+  position: relative; display: grid; gap: 3px; width: 100%; min-width: 0; min-height: 52px; padding: 9px 11px;
+  border: 0; border-inline-end: 1px solid var(--line); background: transparent; color: var(--text); text-align: left;
+}
+.sensor-strip button:last-of-type { border-inline-end: 0; }
+.sensor-strip button[aria-pressed="true"] { background: var(--surface); box-shadow: inset 0 -2px var(--accent); }
+.sensor-strip button:hover { background: var(--surface-raised); }
+.sensor-strip button:focus-visible { outline-offset: -3px; z-index: 1; }
+.sensor-strip-label { color: var(--muted); font-size: 12px; font-weight: 700; }
+.sensor-strip-reading { display: block; font: 600 11px var(--mono); white-space: nowrap; }
+.sensor-strip-reading strong { font-size: clamp(17px, 2vw, 24px); letter-spacing: -.065em; }
+.sensor-strip-meta { color: var(--muted); display: block; min-height: 16px; font-size: 11px; margin-top: 3px; }
+
+.monitor-workbench .telemetry-chart { height: clamp(232px, 36vh, 370px); margin: 0; padding: 4px 8px 0; }
+
+.monitor-workbench .event-list {
+  flex: 1 1 auto; min-height: 0; padding: 0; margin: 0; border-top: 1px solid var(--line); overflow: auto;
+}
+.event-list { list-style: none; }
+.monitor-workbench .event-row + .event-row { border-top: 1px solid var(--line); }
+.event-reading { width: 100%; min-height: 48px; display: flex; gap: 8px; align-items: center; text-align: left; background: none; border: 0; color: inherit; padding: 7px 11px; }
+.event-reading:hover, .event-reading[aria-pressed="true"] { background: var(--surface-raised); }
+.event-reading[aria-pressed="true"] { box-shadow: inset 3px 0 var(--accent); }
+.event-reading:focus-visible { outline-offset: -3px; }
+.event-icon { display: grid; place-items: center; width: 27px; height: 27px; flex: 0 0 27px; background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 6px; }
+.event-copy { min-width: 0; }
+.event-copy strong { color: var(--text); font-size: 12px; }
+.monitor-workbench .event-copy { border: 0; padding: 0; }
+.monitor-workbench .event-copy > span { display: block; font: 500 11px/1.5 var(--mono); color: var(--muted); margin-top: 2px; }
+.monitor-workbench .event-empty {
+  flex: 1 1 auto; min-height: 0; padding: 11px 12px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line);
+}
+
+/* Slim tools footer; asset condition/source/staleness live in the parent asset header. */
+.monitor-tools {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--rail);
+}
+.monitor-tool-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.monitor-tool {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 11px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text);
+  font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.monitor-tool:hover:not(:disabled) { background: var(--surface-raised); border-color: var(--control-line); }
+.monitor-tool:disabled { opacity: .55; cursor: not-allowed; }
+
+/* React Bits AnimatedList integration: preserve the compact monitoring surface. */
+.monitor-workbench .event-list {
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+}
+.monitor-workbench .event-list > .animated-list__viewport {
+  max-height: none;
+  flex: 1 1 auto;
+}
+.monitor-workbench .event-list > .animated-list__viewport > .animated-list__track {
+  gap: 0;
+}
+.monitor-workbench .event-list .animated-list__item {
+  min-height: 48px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.monitor-workbench .event-list .animated-list__item:hover,
+.monitor-workbench .event-list .animated-list__item[data-selected] {
+  background: var(--surface-raised);
+}
+.monitor-workbench .event-list .animated-list__item[data-selected] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.monitor-workbench .event-list .animated-list__item:focus-visible {
+  outline-offset: -3px;
+}
+.monitor-workbench .event-list .event-reading {
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 11px;
+}
+.monitor-workbench .event-list .animated-list__ring {
+  border-radius: 0;
+}
+
+/* Keep event importance legible without relying on color. */
+.asset-monitor .tone-normal { color: light-dark(#303030, #dedede); }
+.asset-monitor .tone-warning { color: light-dark(#555555, #c4c4c4); }
+.asset-monitor .tone-critical { color: light-dark(#111111, #ffffff); }
+.event-row.tone-warning .event-icon { border: 1px dashed currentColor; }
+.event-row.tone-critical .event-icon { border: 2px solid currentColor; }
+.event-row.tone-critical .event-copy strong,
+.event-row.tone-warning .event-copy strong { font-weight: 800; }
+.console-severity { font-weight: 700; }
+.console-severity.tone-warning { text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 2px; }
+.console-severity.tone-critical { font-weight: 900; text-decoration: underline; text-underline-offset: 2px; }
+.console-severity.tone-check { color: var(--text); font-weight: 800; }
+
+/* Assistant dock narrows the workspace to one column (see workspace-shell.css). */
+@media (min-width: 1200px) {
+  .app-frame[data-assistant-open] .monitor-workbench .signal-panel { border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .app-frame[data-assistant-open] .monitor-workbench .event-list { flex: none; max-height: 210px; }
+}
+
+@media (max-width: 880px) {
+  .monitor-workbench { grid-template-columns: minmax(0, 1fr); }
+  .monitor-workbench .signal-panel { border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .monitor-workbench .event-list { flex: none; max-height: 210px; }
+}
+@media (max-width: 680px) {
+  .asset-monitor { gap: 8px; }
+  .monitor-panel-head > a, .monitor-tool { min-height: 44px; }
+  .monitor-tools { padding: 8px 10px; }
+  .monitor-workbench .telemetry-chart { height: 210px; }
+  .sensor-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sensor-strip button { min-height: 44px; padding: 6px 8px; }
+  .sensor-strip button:nth-child(even) { border-inline-end: 0; }
+  .sensor-strip button:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+}

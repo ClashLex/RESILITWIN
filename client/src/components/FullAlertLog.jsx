@@ -1,66 +1,102 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import ActionButton from './ActionButton.jsx';
+import Icon from './Icon.jsx';
+import { sourceLabel } from '../utils/telemetry.js';
+import { eventHistoryAnchor } from '../utils/workspaceLocation.js';
 
-function fmtTime(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return d.toLocaleTimeString('en-US', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+const categories = [
+  ['all', 'All'], ['critical', 'Critical'], ['warning', 'Warning'], ['normal', 'Normal'],
+];
+
+function displayTime(timestamp) {
+  const time = Date.parse(timestamp);
+  return Number.isFinite(time) ? new Date(time).toISOString() : String(timestamp ?? 'Time unavailable');
 }
 
 function downloadCSV(alerts) {
-  const rows = [
-    ['timestamp', 'severity', 'message'],
-    ...alerts.map(a => [a.timestamp, a.severity, a.message]),
-  ];
-  const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url  = URL.createObjectURL(blob);
+  const rows = [['timestamp', 'severity', 'source', 'message'], ...alerts.map(event => [
+    event.timestamp, event.severity, sourceLabel(event.dataSource), event.message,
+  ])];
+  const csv = rows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
   const link = document.createElement('a');
-  link.href     = url;
-  link.download = `alert_log_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`;
+  link.href = url;
+  link.download = `resilitwin-events-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function FullAlertLog({ allAlerts }) {
-  const listRef = useRef(null);
+export default function FullAlertLog({ allAlerts, focusEvents, focusEventId, canInspect, onInspectEvent, selectedId }) {
+  const sectionRef = useRef(null);
+  const linkedRef = useRef(null);
+  const visited = useRef(null);
+  const [filter, setFilter] = useState('all');
+  const newestFirst = [...allAlerts].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  const filtered = filter === 'all' ? newestFirst : newestFirst.filter(alert => alert.severity.toLowerCase() === filter);
+  const hasLinkedEvent = Boolean(focusEventId && newestFirst.some(alert => alert.id === focusEventId));
 
   useEffect(() => {
-    if (listRef.current) {
-      listRef.current.scrollTop = 0;
+    if (!focusEvents) {
+      visited.current = null;
+      return;
     }
-  }, [allAlerts.length]);
+    const targetKey = hasLinkedEvent ? focusEventId : eventHistoryAnchor;
+    if (visited.current === targetKey) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = (hasLinkedEvent && linkedRef.current) || sectionRef.current;
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+      visited.current = targetKey;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusEvents, focusEventId, hasLinkedEvent]);
 
   return (
-    <div className="chart-card full-alert-log">
-      <div className="chart-header">
-        <span className="chart-title">⚠ Full Session Alert Log</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span className="chart-sub">{allAlerts.length} event{allAlerts.length !== 1 ? 's' : ''}</span>
-          <button
-            className="export-btn"
-            onClick={() => downloadCSV(allAlerts)}
-            disabled={allAlerts.length === 0}
-          >
-            ↓ Export CSV
-          </button>
+    <section id={eventHistoryAnchor} ref={sectionRef} tabIndex={-1} className="an-panel an-alert-log" aria-labelledby="an-alert-title">
+      <header className="an-panel-heading an-alert-heading">
+        <div className="an-event-heading-copy">
+          <h2 id="an-alert-title">Vibration events</h2>
+          <span>{allAlerts.length} retained · newest first</span>
         </div>
+        <ActionButton className="button" onClick={() => downloadCSV(filtered)} disabled={!filtered.length} aria-label="Export filtered events as CSV">
+          <Icon name="download" size={16} /> Export CSV
+        </ActionButton>
+      </header>
+      {focusEvents && focusEventId && !hasLinkedEvent && (
+        <p className="an-event-status" role="status">The linked event is outside the retained event history.</p>
+      )}
+      <div className="an-alert-toolbar" role="group" aria-label="Filter events">
+        {categories.map(([value, label]) => (
+          <ActionButton key={value} className="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</ActionButton>
+        ))}
       </div>
-
-      <div className="full-log-list" ref={listRef}>
-        {allAlerts.length === 0 ? (
-          <div className="alert-empty">No alerts recorded this session.</div>
-        ) : (
-          allAlerts.map(a => (
-            <div key={a.id} className={`log-row log-row-${a.severity.toLowerCase()}`}>
-              <span className="log-ts">{fmtTime(a.timestamp)}</span>
-              <span className={`alert-badge badge-${a.severity.toLowerCase()}`}>{a.severity}</span>
-              <span className="log-msg">{a.message}</span>
-            </div>
-          ))
-        )}
-      </div>
-    </div>
+      {filtered.length ? (
+        <ol className="an-event-list">
+          {filtered.map(alert => {
+            const severity = alert.severity.toLowerCase();
+            const linked = focusEventId === alert.id;
+            return (
+              <li key={alert.id} ref={linked ? linkedRef : undefined} tabIndex={linked ? -1 : undefined}
+                className="an-event-row" data-selected={selectedId === alert.id || undefined}>
+                <div className="an-event-summary">
+                  <strong>{alert.message}</strong>
+                  <span className="an-event-source">Source: {sourceLabel(alert.dataSource)}</span>
+                </div>
+                <div className="an-event-details">
+                  <time dateTime={alert.timestamp}>{displayTime(alert.timestamp)}</time>
+                  <span className={`an-event-severity tone-${severity}`}>Severity: {severity}</span>
+                </div>
+                {canInspect(alert) ? (
+                  <ActionButton className="button an-event-inspect" onClick={() => onInspectEvent(alert)}>Inspect sample</ActionButton>
+                ) : <small className="an-event-unlinked">No matching sample in this trace</small>}
+              </li>
+            );
+          })}
+        </ol>
+      ) : <p className="an-event-status">{allAlerts.length ? 'No events match this filter.' : 'No vibration events in the retained history.'}</p>}
+    </section>
   );
 }

@@ -1,37 +1,48 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect } from 'react';
 
-const ThemeContext = createContext({ theme: 'dark', toggleTheme: () => {} });
+const ThemeContext = createContext({ theme: 'dark', appearance: 'system', setAppearance: () => {}, toggleTheme: () => {} });
+
+function readPreference() {
+  try {
+    const theme = localStorage.getItem('dt-theme');
+    if (theme === 'light' || theme === 'dark') return theme;
+  } catch {}
+  return null;
+}
 
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(() => {
-    const saved = localStorage.getItem('dt-theme');
-    if (saved === 'dark' || saved === 'light') return saved;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  });
+  const [preference, setPreference] = useState(readPreference);
+  const [systemTheme, setSystemTheme] = useState(() =>
+    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+  );
+  const theme = preference ?? systemTheme;
 
-  const [userSet, setUserSet] = useState(() => !!localStorage.getItem('dt-theme'));
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('dt-theme', theme);
   }, [theme]);
 
-  // Auto-follow system preference only if user hasn't manually set one
   useEffect(() => {
-    if (userSet) return;
+    if (preference) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = (e) => setTheme(e.matches ? 'dark' : 'light');
+    const handler = (e) => setSystemTheme(e.matches ? 'dark' : 'light');
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
-  }, [userSet]);
+  }, [preference]);
 
-  const toggleTheme = () => {
-    setUserSet(true);
-    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
-  };
+  function setAppearance(value) {
+    const next = value === 'system' ? null : value;
+    if (next === null) setSystemTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    setPreference(next);
+    try {
+      if (next) localStorage.setItem('dt-theme', next);
+      else localStorage.removeItem('dt-theme');
+    } catch {}
+  }
+
+  const toggleTheme = () => setAppearance(theme === 'dark' ? 'light' : 'dark');
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, appearance: preference ?? 'system', setAppearance, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );
