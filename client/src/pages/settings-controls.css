@@ -1,0 +1,58 @@
+.instrument-settings { display: grid; gap: 0; }
+.settings-heading { align-items: flex-end; margin-bottom: 20px; }
+.settings-heading h1 { margin-top: 4px; }
+.settings-sections { display: grid; gap: 12px; max-width: 900px; }
+.settings-panel { padding: 0; overflow: hidden; }
+.settings-panel-heading { display: flex; align-items: center; gap: 11px; padding: 15px 17px 12px; border-bottom: 1px solid var(--line); }
+.settings-panel h2 { font-size: 17px; font-weight: 800; letter-spacing: -.035em; }
+.settings-panel-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; color: var(--text); background: var(--surface-raised); border: 1px solid var(--line); border-radius: 6px; }
+.settings-panel-content { padding: 13px 17px 16px; }
+.settings-panel-copy { color: var(--muted); font-size: 12px; line-height: 1.55; margin: 0 0 12px; }
+.settings-choices { border: 0; min-width: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.settings-theme-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-theme-choice { position: relative; display: flex; min-width: 0; align-items: center; gap: 9px; cursor: pointer; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 9px 10px; }
+.settings-theme-choice:hover { background: var(--surface-raised); }
+.settings-theme-choice:has(:checked) { border-color: var(--control-line); background: var(--surface-raised); }
+.settings-theme-choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-theme-choice input { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: var(--text); cursor: inherit; }
+.settings-choice-label { display: flex; align-items: center; min-width: 0; flex: 1; gap: 8px; font-size: 12px; }
+.settings-theme-icon { display: grid; place-items: center; color: var(--muted); }
+.settings-choice-label strong { display: block; font-size: 12px; }
+.settings-choice-label small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+.settings-choice-mark { margin-left: auto; display: grid; place-items: center; width: 18px; height: 18px; flex: 0 0 18px; border: 1px solid var(--line); border-radius: 50%; color: var(--text); }
+.settings-choice-mark svg { visibility: hidden; }
+.settings-theme-choice:has(:checked) .settings-choice-mark { border-color: var(--control-line); }
+.settings-theme-choice:has(:checked) .settings-choice-mark svg { visibility: visible; }
+.settings-ingest { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.settings-ingest strong, .settings-ingest small { display: block; }
+.settings-ingest strong { font-size: 12px; }
+.settings-ingest small { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.settings-mode-context { font-family: var(--mono); }
+.settings-access .settings-panel-copy { margin-bottom: 10px; }
+.settings-access label { display: block; margin: 0 0 5px; font-size: 12px; font-weight: 700; }
+.settings-access form { margin: 0; }
+.settings-access .access-field { width: min(100%, 340px); }
+.settings-access .access-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-access .access-notice { display: block; min-height: 18px; margin-top: 5px; color: var(--muted); font-size: 11px; }
+.settings-session { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--line); }
+.settings-session h3 { margin-bottom: 4px; font-size: 12px; font-weight: 800; }
+.settings-session .settings-panel-copy { max-width: 520px; margin: 0; }
+.settings-session-actions { display: flex; flex-wrap: wrap; flex: 0 0 auto; gap: 6px; }
+
+@media (max-width: 700px) {
+  .settings-heading { margin-bottom: 14px; }
+  .settings-theme-choices { grid-template-columns: minmax(0, 1fr); }
+  .settings-theme-choice { min-height: 52px; }
+  .settings-session { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 420px) {
+  .settings-panel-heading { padding: 12px; }
+  .settings-panel-content { padding: 12px; }
+  .settings-access .access-form { align-items: stretch; flex-direction: column; }
+  .settings-access .access-field, .settings-access .access-form > .button { width: 100%; }
+  .settings-access .access-field { max-width: none; }
+}
+@media (forced-colors: active) {
+  .settings-theme-choice:has(:checked) { outline: 1px solid Highlight; }
+  .settings-theme-choice:has(:focus-visible), .settings-rocker:focus-visible { outline-color: Highlight; }
+}

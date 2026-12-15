@@ -1,0 +1,695 @@
+/* ══════════════════════════════════════════════════════════
+   RESILITWIN — 3D operator console
+   Scoped styles only (.rt3d-*). Consumes parent design tokens
+   (--bg, --surface, --surface-raised, --line, --text, --muted,
+   --accent, --warning, --critical, --accent-ink, --mono) with
+   neutral grayscale fallbacks so the twin renders under either
+   scheme. Every literal colour here has equal R/G/B components
+   (including alpha-only shadows), and the three condition states
+   are told apart by brightness, shape and pattern rather than
+   hue. The 3D stage itself is always a dark equipment bay;
+   panels follow the active light/dark tokens.
+   ══════════════════════════════════════════════════════════ */
+
+.rt3d-root {
+  /* Neutral fallbacks: used only if the parent tokens are absent. */
+  --rt-surface: var(--surface, var(--bg-card, #101010));
+  --rt-raised: var(--surface-raised, #1c1c1c);
+  --rt-line: var(--line, rgba(255, 255, 255, 0.22));
+  --rt-text: var(--text, var(--text-primary, #ececec));
+  --rt-muted: var(--muted, var(--text-muted, #a2a2a2));
+  --rt-accent: var(--accent, #c9c9c9);
+  --rt-warning: var(--warning, #d6d6d6);
+  --rt-critical: var(--critical, #f5f5f5);
+  --rt-ok: var(--success, #b3b3b3);
+  --rt-accent-ink: var(--accent-ink, #0b0b0b);
+  --rt-mono: var(--mono, var(--font-mono, ui-monospace, 'Cascadia Code', Consolas, monospace));
+  --rt-panel: var(--rt-surface);
+  /* Dark bay default; follows the OS scheme via light-dark() and is
+     overridden explicitly for a forced light theme below. */
+  --rt-panel-alpha: rgba(12, 12, 12, 0.8);
+  --rt-panel-alpha: light-dark(rgba(255, 255, 255, 0.88), rgba(12, 12, 12, 0.8));
+  /* The stage is a dark bay in both themes, so chrome drawn straight on
+     it keeps fixed light inks instead of following the panel tokens. */
+  --rt-bay-ink: #f0f0f0;
+  --rt-bay-muted: #b8b8b8;
+  --rt-bay-line: rgba(255, 255, 255, 0.3);
+  --rt-bay-accent: #e6e6e6;
+  --rt-bay-ok: #b3b3b3;
+  --rt-bay-warning: #d6d6d6;
+  --rt-bay-critical: #f5f5f5;
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  overflow: hidden;
+  background: #070707;
+  color: var(--rt-text);
+  font-family: var(--font-main, system-ui, sans-serif);
+  isolation: isolate;
+}
+
+/* Light theme: panels go light (via tokens), stage stays a dark bay.
+   Also restates neutral fallbacks for a light surface. */
+[data-theme='light'] .rt3d-root,
+.rt3d-root[data-theme='light'] {
+  --rt-surface: var(--surface, #fafafa);
+  --rt-raised: var(--surface-raised, #ededed);
+  --rt-line: var(--line, rgba(0, 0, 0, 0.24));
+  --rt-text: var(--text, var(--text-primary, #161616));
+  --rt-muted: var(--muted, var(--text-muted, #4c4c4c));
+  --rt-accent: var(--accent, #2b2b2b);
+  --rt-warning: var(--warning, #565656);
+  --rt-critical: var(--critical, #111111);
+  --rt-ok: var(--success, #333333);
+  --rt-accent-ink: var(--accent-ink, #ffffff);
+  --rt-panel-alpha: rgba(255, 255, 255, 0.88);
+}
+
+/* ── Stage / canvas ───────────────────────────────────── */
+.rt3d-stage {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 50% 32%, #1a1a1a 0%, #0b0b0b 58%, #050505 100%);
+  outline: none;
+}
+.rt3d-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+  cursor: grab;
+}
+.rt3d-stage canvas:active { cursor: grabbing; }
+.rt3d-stage:focus-visible { outline: 2px solid var(--rt-bay-accent); outline-offset: -3px; }
+
+/* Vignette + top hairline to seat the model in the bay. */
+.rt3d-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.28), transparent 18%),
+    radial-gradient(115% 85% at 50% 42%, transparent 55%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+/* Projected part labels (positioned by the render loop). */
+.rt3d-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.rt3d-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 3px 7px;
+  font-family: var(--rt-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  color: var(--rt-bay-ink);
+  background: #141414;
+  border: 1px solid var(--rt-bay-line);
+  border-radius: 4px;
+}
+.rt3d-label[data-selected] {
+  color: #101010;
+  background: #f0f0f0;
+  font-size: 11px;
+  font-weight: 750;
+}
+.rt3d-label::before {
+  content: '';
+  position: absolute;
+  left: var(--label-anchor, 50%);
+  top: 100%;
+  width: 1px;
+  height: 10px;
+  background: var(--rt-bay-line);
+}
+.rt3d-label::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--label-anchor, 50%) - 2px);
+  top: calc(100% + 10px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--rt-bay-accent);
+}
+
+/* ── Shared panel ─────────────────────────────────────── */
+.rt3d-panel {
+  background: var(--rt-panel-alpha);
+  border: 1px solid var(--rt-line);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.rt3d-panel-title {
+  font-family: var(--rt-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--rt-muted);
+  padding-bottom: 7px;
+  margin-bottom: 9px;
+  border-bottom: 1px solid var(--rt-line);
+}
+
+/* ── Top bar: identity (left) + condition (right) ─────── */
+.rt3d-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 0;
+  pointer-events: none;
+}
+.rt3d-eyebrow {
+  font-family: var(--rt-mono);
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  color: var(--rt-bay-muted);
+}
+.rt3d-machine-name {
+  margin-top: 3px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
+  color: var(--rt-bay-ink);
+}
+.rt3d-machine-sub {
+  margin-top: 2px;
+  font-family: var(--rt-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--rt-bay-muted);
+}
+
+.rt3d-condition {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  pointer-events: none;
+}
+.rt3d-lamp {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rt-ok);
+  box-shadow: 0 0 10px currentColor;
+  color: var(--rt-ok);
+}
+.rt3d-condition-label {
+  font-family: var(--rt-mono);
+  font-size: 8px;
+  letter-spacing: 0.22em;
+  color: var(--rt-muted);
+}
+.rt3d-condition-value {
+  font-family: var(--rt-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.25;
+}
+.rt3d-condition-caption {
+  font-size: 10px;
+  color: var(--rt-muted);
+  white-space: nowrap;
+}
+
+/* State hierarchy without hue: brightness + lamp shape + panel edge.
+   NORMAL = filled lamp, solid panel, solid meters.
+   WARNING = hollow ring lamp, marked panel edge, hatched meters.
+   CRITICAL = filled pulsing lamp, doubled panel edge, denser hatch. */
+.rt3d-status-normal { --rt-status: var(--rt-ok); }
+.rt3d-status-warning { --rt-status: var(--rt-warning); }
+.rt3d-status-critical { --rt-status: var(--rt-critical); }
+.rt3d-status-normal .rt3d-lamp,
+.rt3d-status-normal .rt3d-condition-value { color: var(--rt-ok); }
+.rt3d-status-warning .rt3d-lamp,
+.rt3d-status-warning .rt3d-condition-value { color: var(--rt-warning); }
+.rt3d-status-critical .rt3d-lamp,
+.rt3d-status-critical .rt3d-condition-value { color: var(--rt-critical); }
+
+.rt3d-status-warning .rt3d-condition { border-color: var(--rt-warning); }
+.rt3d-status-warning .rt3d-lamp {
+  background: transparent;
+  border: 2px solid currentColor;
+  box-shadow: none;
+}
+.rt3d-status-critical .rt3d-condition {
+  border-color: var(--rt-critical);
+  box-shadow: inset 0 0 0 1px var(--rt-critical), 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+.rt3d-status-critical .rt3d-lamp { animation: rt3d-lamp-pulse 1.6s ease-in-out infinite; }
+
+@keyframes rt3d-lamp-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* ── Telemetry readout (left) ─────────────────────────── */
+.rt3d-readouts {
+  position: absolute;
+  top: 92px;
+  left: 16px;
+  z-index: 3;
+  width: 212px;
+  padding: 11px 13px 7px;
+  pointer-events: none;
+}
+.rt3d-readout { padding: 7px 0 9px; }
+.rt3d-readout + .rt3d-readout { border-top: 1px solid var(--rt-line); }
+.rt3d-readout-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rt3d-readout-name {
+  font-family: var(--rt-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--rt-muted);
+}
+.rt3d-readout-value {
+  font-family: var(--rt-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--rt-text);
+}
+.rt3d-readout-unit {
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--rt-muted);
+}
+.rt3d-meter {
+  margin-top: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rt-line);
+  overflow: hidden;
+}
+.rt3d-meter-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--rt-status, var(--rt-accent));
+  transition: width 0.45s ease;
+}
+/* Hatch fills carry the state without hue. */
+.rt3d-status-warning .rt3d-meter-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--rt-warning) 0 4px,
+    transparent 4px 7px
+  );
+}
+.rt3d-status-critical .rt3d-meter-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--rt-critical) 0 2px,
+    transparent 2px 4px
+  );
+}
+.rt3d-meter-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-family: var(--rt-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: var(--rt-muted);
+}
+
+/* ── Component list (right) ───────────────────────────── */
+.rt3d-components {
+  position: absolute;
+  top: 92px;
+  right: 16px;
+  z-index: 3;
+  width: 196px;
+  padding: 11px 13px 6px;
+  pointer-events: none;
+}
+.rt3d-component-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 0;
+  font-size: 11px;
+}
+.rt3d-component-row + .rt3d-component-row { border-top: 1px solid var(--rt-line); }
+.rt3d-component-index {
+  font-family: var(--rt-mono);
+  font-size: 9px;
+  color: var(--rt-muted);
+}
+.rt3d-component-name { flex: 1; }
+.rt3d-component-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--rt-muted);
+  opacity: 0.65;
+}
+
+/* Honesty note inside the telemetry panel: condition is overall. */
+.rt3d-readout-note {
+  margin: 0;
+  padding: 8px 0 5px;
+  border-top: 1px solid var(--rt-line);
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--rt-muted);
+}
+
+/* Stale (last known) presentation: dashed condition panel, muted hollow
+   lamp, hatched meters, so retained values are never read as current
+   data. These rules follow the live-state rules so they win the cascade
+   for every status. */
+.rt3d-stale .rt3d-condition {
+  border-style: dashed;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+.rt3d-stale .rt3d-lamp {
+  background: transparent;
+  border: 1px solid var(--rt-muted);
+  box-shadow: none;
+  opacity: 0.7;
+  animation: none;
+}
+.rt3d-stale .rt3d-meter-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--rt-muted) 0 3px,
+    transparent 3px 6px
+  );
+  opacity: 0.6;
+}
+
+/* ── Bottom console bar ───────────────────────────────── */
+.rt3d-bottombar {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 4;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-top: 1px solid var(--rt-line);
+  background: var(--rt-surface);
+}
+
+.rt3d-hud-main {
+  display: grid;
+  grid-template-columns: minmax(168px, 34%) minmax(0, 1fr);
+  align-items: end;
+  gap: 10px;
+}
+
+.rt3d-zoom-control {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rt3d-zoom-control .instrument-slider-limits { display: none; }
+
+.rt3d-toolbar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 4px;
+}
+
+.rt3d-tool,
+.rt3d-zoom-step {
+  display: flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 4px 2px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--rt-surface);
+  color: var(--rt-text);
+}
+
+.rt3d-tool {
+  flex-direction: column;
+  gap: 3px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.2;
+}
+
+.rt3d-tool:hover:not(:disabled),
+.rt3d-zoom-step:hover:not(:disabled, [aria-disabled="true"]) { background: var(--rt-raised); }
+.rt3d-tool:disabled,
+.rt3d-zoom-step:disabled,
+.rt3d-zoom-step[aria-disabled="true"] {
+  opacity: 1;
+  border-color: var(--rt-line);
+  color: var(--rt-muted);
+}
+.rt3d-zoom-step[aria-disabled="true"] { cursor: default; }
+.rt3d-tool[aria-pressed='true']:not(:disabled) {
+  border-color: var(--rt-accent);
+  background: var(--rt-accent);
+  color: var(--rt-accent-ink);
+}
+.rt3d-tool[aria-pressed='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rt-accent) 87%, var(--rt-accent-ink));
+}
+.rt3d-tool:focus-visible,
+.rt3d-zoom-step:focus-visible {
+  outline: 2px solid var(--rt-accent);
+  outline-offset: 1px;
+}
+
+.rt3d-hud-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+}
+.rt3d-hint, .rt3d-hud-note {
+  color: var(--rt-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.rt3d-touch-hint { display: none; }
+.rt3d-hud-note { font-weight: 700; }
+
+@media (pointer: coarse) {
+  .rt3d-pointer-hint { display: none; }
+  .rt3d-touch-hint { display: inline; }
+}
+
+.rt3d-legend {
+  display: flex;
+  gap: 8px;
+  color: var(--rt-muted);
+  font-size: 11px;
+}
+.rt3d-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+
+/* ── Embedded mode (inside the inspection workspace) ───── */
+/* The workspace supplies identity, condition and measurements;
+   the viewer keeps the stage, fallback and tool strip. */
+.rt3d-root.rt3d-embedded {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  border-radius: inherit;
+}
+.rt3d-embedded .rt3d-stage { position: relative; }
+.rt3d-embedded .rt3d-vignette { display: none; }
+.rt3d-embedded .rt3d-bottombar { position: relative; }
+@container twin-stage (max-width: 600px) {
+  .rt3d-hud-main { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .rt3d-tool { font-size: 10px; }
+}
+/* Legend keys repeat the lamp shapes: filled dot, hollow ring, diamond. */
+.rt3d-legend-dot { width: 6px; height: 6px; border-radius: 50%; }
+.rt3d-legend-dot-ok { background: var(--rt-ok); }
+.rt3d-legend-dot-warning {
+  background: transparent;
+  border: 1px solid var(--rt-warning);
+}
+.rt3d-legend-dot-critical {
+  border-radius: 1px;
+  background: var(--rt-critical);
+  transform: rotate(45deg);
+}
+
+/* ── Loading ──────────────────────────────────────────── */
+.rt3d-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #070707;
+  color: #b3b3b3;
+  text-align: center;
+}
+.rt3d-spinner {
+  color: var(--rt-bay-accent);
+  animation: rt3d-spin 1.4s linear infinite;
+}
+@keyframes rt3d-spin { to { transform: rotate(360deg); } }
+.rt3d-loading-title {
+  font-family: var(--rt-mono);
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  color: #f2f2f2;
+}
+.rt3d-loading-sub { font-size: 11px; }
+
+/* ── Graceful fallback (no WebGL / render error) ──────── */
+.rt3d-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  align-items: safe center;
+  justify-items: center;
+  overflow: auto;
+  padding: 20px;
+  background:
+    radial-gradient(120% 90% at 50% 30%, #1a1a1a 0%, #0b0b0b 60%, #050505 100%);
+}
+.rt3d-fallback-card {
+  width: min(520px, 100%);
+  padding: 22px 24px;
+  text-align: left;
+}
+.rt3d-fallback-icon { color: var(--rt-warning); }
+.rt3d-fallback-title {
+  margin-top: 10px;
+  font-family: var(--rt-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--rt-text);
+}
+.rt3d-fallback-text { margin-top: 7px; font-size: 12.5px; line-height: 1.55; color: var(--rt-muted); }
+/* Standalone schematic plate: the drawing carries its own dark-bay
+   background and palette, so it reads correctly in either theme. */
+.rt3d-schematic {
+  margin: 16px 0 6px;
+  border: 1px solid var(--rt-line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0f0f0f;
+}
+.rt3d-schematic svg { display: block; width: 100%; height: auto; }
+.rt3d-schematic-note {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--rt-muted);
+  background: var(--rt-panel-alpha);
+}
+.rt3d-fallback-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  padding: 11px 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--rt-line);
+  font-family: var(--rt-mono);
+  font-size: 11px;
+  color: var(--rt-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rt3d-fallback-readings strong { color: var(--rt-text); font-weight: 700; }
+.rt3d-fallback-inspection {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+  padding: 12px 0 2px;
+  border-top: 1px solid var(--rt-line);
+  font-family: var(--rt-mono);
+}
+.rt3d-fallback-inspection > div { display: grid; gap: 4px; }
+.rt3d-fallback-inspection span { color: var(--rt-muted); font-size: 8px; letter-spacing: .16em; }
+.rt3d-fallback-inspection strong { color: var(--rt-text); font-size: 11px; font-weight: 600; line-height: 1.5; }
+.rt3d-fallback-inspection .rt3d-fallback-parts { grid-column: 1 / -1; }
+.rt3d-retry-btn {
+  margin-top: 14px;
+  padding: 9px 16px;
+  font-family: var(--rt-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  min-height: 44px;
+  color: var(--rt-accent-ink);
+  background: var(--rt-accent);
+  border: 1px solid var(--rt-accent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.rt3d-retry-btn:hover { filter: brightness(1.12); }
+.rt3d-retry-btn:focus-visible { outline: 2px solid var(--rt-text); outline-offset: 2px; }
+
+/* ── Small screens ────────────────────────────────────── */
+@media (max-width: 860px) {
+  .rt3d-components { display: none; }
+  .rt3d-readouts { width: 180px; }
+}
+@media (max-width: 640px) {
+  .rt3d-topbar { padding: 11px 12px 0; }
+  .rt3d-machine-name { font-size: 15px; }
+  .rt3d-condition-caption { display: none; }
+  .rt3d-readouts {
+    top: auto;
+    bottom: 182px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    padding: 8px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px 7px;
+  }
+  .rt3d-readouts .rt3d-panel-title { grid-column: 1 / -1; }
+  .rt3d-readout-head { align-items: flex-start; flex-direction: column; gap: 1px; }
+  .rt3d-meter-ticks { display: none; }
+  .rt3d-bottombar { padding: 7px 8px; }
+  .rt3d-hud-main { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .rt3d-tool { font-size: 10px; }
+  .rt3d-legend { display: none; }
+  .rt3d-fallback { padding: 10px; }
+  .rt3d-fallback-card { padding: 13px; }
+}
+
+/* ── Reduced motion: no spinner, lamp pulse, or meter easing ── */
+@media (prefers-reduced-motion: reduce) {
+  .rt3d-spinner { animation: none; }
+  .rt3d-status-critical .rt3d-lamp { animation: none; }
+  .rt3d-meter-fill { transition: none; }
+}

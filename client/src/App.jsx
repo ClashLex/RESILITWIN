@@ -1,333 +1,126 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import Navbar from './components/Navbar.jsx';
-import StatusBar from './components/StatusBar.jsx';
-import VibrationChart from './components/VibrationChart.jsx';
-import RightPanel from './components/RightPanel.jsx';
-import AlertPanel from './components/AlertPanel.jsx';
-import TwinView3D from './components/TwinView3D.jsx';
-import PredictiveAnalytics from './pages/PredictiveAnalytics.jsx';
-import ConnectDevice from './pages/ConnectDevice.jsx';
-import SettingsPage from './pages/SettingsPage.jsx';
+import AssetHeader, { AssetPicker } from './components/AssetHeader.jsx';
+import AssetMonitor from './components/AssetMonitor.jsx';
+import ActionButton from './components/ActionButton.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
-import DiagnosticConsole from './components/DiagnosticConsole.jsx';
+import Icon from './components/Icon.jsx';
 import { useWebSocket } from './hooks/useWebSocket.js';
+import useCriticalReports from './hooks/useCriticalReports.js';
+import useWorkspaceMode from './hooks/useWorkspaceMode.js';
+import useWorkspaceNavigation from './hooks/useWorkspaceNavigation.js';
 import { buildSnapshot } from './utils/buildSnapshot.js';
+import { sourceLabel } from './utils/telemetry.js';
+import { ASSET_VIEWS, isAssetView, WORKSPACE_VIEWS } from './utils/workspaceLocation.js';
 import { useTheme } from './context/ThemeContext.jsx';
+import './components/workspace-shell.css';
 
-const TABS = [
-  { id: 'dashboard', icon: '▣', label: 'Dashboard'  },
-  { id: '3d',        icon: '◈', label: '3D View'    },
-  { id: 'analytics', icon: '◉', label: 'Analytics'  },
-  { id: 'connect',   icon: '⊕', label: 'Device'     },
-  { id: 'settings',  icon: '⚙', label: 'Settings'   },
-];
+const FleetPage = lazy(() => import('./pages/FleetPage.jsx'));
+const TwinInspection = lazy(() => import('./pages/TwinInspection.jsx'));
+const PredictiveAnalytics = lazy(() => import('./pages/PredictiveAnalytics.jsx'));
+const ConnectDevice = lazy(() => import('./pages/ConnectDevice.jsx'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage.jsx'));
 
-const MACHINES = ['Motor MK7', 'Compressor CX2', 'Pump PX1'];
-
-/* ── Inline helpers ───────────────────────────────────── */
-function DisconnectBanner() {
+function Notice({ children, icon = 'info', onDismiss }) {
   return (
-    <div className="disconnect-banner">
-      <span className="disconnect-spinner" />
-      <span>⚠ Connection lost. Reconnecting…</span>
+    <div className="app-notice" role="status">
+      <Icon name={icon} size={17} />
+      <span>{children}</span>
+      {onDismiss && <ActionButton className="button button-icon" aria-label="Dismiss message" onClick={onDismiss}>
+        <Icon name="close" size={16} />
+      </ActionButton>}
     </div>
   );
 }
 
-function MobileSubNav({ machine, onChangeMachine, liveMode, onToggleLiveMode }) {
-  const idx  = MACHINES.indexOf(machine);
-  const prev = () => onChangeMachine(MACHINES[(idx - 1 + MACHINES.length) % MACHINES.length]);
-  const next = () => onChangeMachine(MACHINES[(idx + 1) % MACHINES.length]);
-  return (
-    <div className="mobile-subnav">
-      <div className="machine-sel-mobile">
-        <button className="msm-btn" onClick={prev}>‹</button>
-        <span className="msm-name">{machine}</span>
-        <button className="msm-btn" onClick={next}>›</button>
-      </div>
-      <button
-        className={`live-mode-pill ${liveMode ? 'live-mode-pill-on' : ''}`}
-        onClick={onToggleLiveMode}
-      >
-        {liveMode ? '🔵 Live Device Mode' : '🟢 Simulation Mode'}
-      </button>
-    </div>
-  );
-}
-
-/* ── Main App ─────────────────────────────────────────── */
 export default function App() {
-  const [machine,      setMachine]      = useState('Motor MK7');
-  const { latest, history, alerts, allAlerts, connected, initializing, isDemoMode, triggerLocalAnomaly } = useWebSocket(machine);
-  const { theme } = useTheme();
-  const [activeTab,    setActiveTab]    = useState('dashboard');
-  const [liveMode,     setLiveMode]     = useState(false);
-  const [deviceStatus, setDeviceStatus] = useState('simulation');
-  const [chatOpen,     setChatOpen]     = useState(false);
-  const [aiAlerts,     setAiAlerts]     = useState([]);
-  const prevStatusRef     = useRef(null);
-  const lastAlertAtRef    = useRef(0);
-  const ALERT_COOLDOWN_MS = 30000;
+  const { route, hrefFor, navigate } = useWorkspaceNavigation();
+  const { machine, view } = route;
+  const assetView = isAssetView(view);
+  const { theme, toggleTheme } = useTheme();
+  const [notice, setNotice] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
+  const {
+    latest, history, alerts, allAlerts, connected, initializing, isDemoMode, stale, staleReason, triggerLocalAnomaly,
+  } = useWebSocket(machine, { enabled: view !== 'fleet' });
+  const { mode, modeBusy, toggleMode, triggerAnomaly } = useWorkspaceMode({
+    machine, isDemoMode, triggerLocalAnomaly, onNotice: setNotice,
+  });
+  const source = latest?.dataSource;
+  const isDevice = source === 'device' || source === 'device-demo';
+  const deviceStatus = mode.liveMode ? (isDevice && !stale ? 'connected' : 'disconnected') : 'simulation';
+  const snapshot = buildSnapshot(latest, history, allAlerts, mode.liveMode, machine, connected, stale);
+  const { machineAlerts, unread, ackAlert } = useCriticalReports({
+    machine, snapshot, connected, stale, latest, enabled: view !== 'fleet',
+  });
+  const assistantOpen = view !== 'fleet' && chatOpen;
+  const currentView = [...WORKSPACE_VIEWS, ...ASSET_VIEWS].find(item => item.id === view);
+  const waiting = !latest && staleReason === 'awaiting-device-sample';
+  const sourceText = initializing ? 'Connecting' : waiting ? 'Waiting for device' : stale ? 'Last known · stale' : sourceLabel(source);
 
-  const apiBase = import.meta.env.VITE_BACKEND_URL
-    ? `${window.location.protocol}//${import.meta.env.VITE_BACKEND_URL}`
-    : '';
-
-  /* ── Sync active machine to backend ──────────────────── */
   useEffect(() => {
-    const syncMachine = async () => {
-      try {
-        await fetch(`${apiBase}/api/machine`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ machineId: machine }),
-        });
-      } catch {}
-    };
-    syncMachine();
-  }, [machine]);
+    setNotice('');
+    if (view === 'fleet') setChatOpen(false);
+  }, [machine, view]);
 
-  /* ── Live mode polling ──────────────────────────────── */
   useEffect(() => {
-    const poll = async () => {
-      try {
-        const r = await fetch(`${apiBase}/api/mode`);
-        const d = await r.json();
-        setLiveMode(d.liveMode);
-        setDeviceStatus(d.deviceStatus);
-      } catch {}
-    };
-    poll();
-    const id = setInterval(poll, 3000);
-    return () => clearInterval(id);
-  }, []);
+    document.title = `${assetView ? `${machine} · ` : ''}${currentView.label} | ResiliTwin`;
+  }, [assetView, machine, currentView.label]);
 
-  const handleToggleLiveMode = async () => {
-    const next = !liveMode;
-    try {
-      await fetch(`${apiBase}/api/mode`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ live: next }) });
-      setLiveMode(next);
-      setDeviceStatus(next ? 'disconnected' : 'simulation');
-    } catch {}
-  };
-
-  const triggerAnomaly = async () => {
-    try {
-      const response = await fetch(`${apiBase}/api/trigger-anomaly`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ machine }),
-      });
-      if (response.ok) return;
-    } catch {}
-    if (triggerLocalAnomaly) {
-      triggerLocalAnomaly();
+  function changeMachine(next) {
+    if (next !== machine && !modeBusy) {
+      setNotice('');
+      navigate(view, { machine: next, focus: false });
     }
-  };
+  }
 
-  /* ── Snapshot ───────────────────────────────────────── */
-  const snapshot = useMemo(
-    () => buildSnapshot(latest, history, allAlerts, liveMode, machine),
-    [latest, history, allAlerts, liveMode, machine]
-  );
-
-  /* ── CRITICAL auto-alert ─────────────────────────────── */
-  useEffect(() => {
-    if (!latest) return;
-    const prev = prevStatusRef.current;
-    prevStatusRef.current = latest.status;
-    if (latest.status !== 'CRITICAL') {
-      if (prev === 'CRITICAL') lastAlertAtRef.current = 0;
-      return;
-    }
-    if (prev === 'CRITICAL') return;
-
-    const now = Date.now();
-    if (now - lastAlertAtRef.current < ALERT_COOLDOWN_MS) return;
-    lastAlertAtRef.current = now;
-
-    const autoMsg = `The system just entered CRITICAL status. Vibration is at ${latest.vibration} mm/s and temperature is ${latest.temperature}°C. Generate a brief urgent maintenance alert for the operator with specific immediate actions.`;
-    (async () => {
-      try {
-        const response = await fetch(`${apiBase}/api/chat`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: autoMsg, systemSnapshot: snapshot }),
-        });
-        if (!response.ok) return;
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '', text = '';
-        const id = Date.now();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n'); buffer = lines.pop();
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.text) text += data.text;
-              if (data.done) setAiAlerts(prev => [{ id, content: text, ts: Date.now(), read: false }, ...prev]);
-            } catch {}
-          }
-        }
-      } catch {}
-    })();
-  }, [latest?.status]);
-
-  const ackAlert    = (id) => setAiAlerts(prev => prev.map(a => a.id === id ? { ...a, read: true } : a));
-  const unreadCount = aiAlerts.filter(a => !a.read).length;
-  const isCritical  = latest?.status === 'CRITICAL';
-
-  const openChat = () => {
-    setChatOpen(true);
-    setAiAlerts(prev => prev.map(a => ({ ...a, read: true })));
-  };
-
+  const pickerProps = { machine, onChangeMachine: changeMachine, disabled: modeBusy };
   return (
-    <div className={`app ${chatOpen ? 'chat-sidebar-open' : ''}`}>
-      <Navbar
-        connected={connected}
-        liveMode={liveMode}
-        onToggleLiveMode={handleToggleLiveMode}
-        deviceStatus={deviceStatus}
-        machine={machine}
-        onChangeMachine={setMachine}
-        onTriggerAnomaly={triggerAnomaly}
-        isDemoMode={isDemoMode}
-      />
-
-      <MobileSubNav
-        machine={machine}
-        onChangeMachine={setMachine}
-        liveMode={liveMode}
-        onToggleLiveMode={handleToggleLiveMode}
-      />
-
-      {!connected && !initializing && <DisconnectBanner />}
-
-      {/* Tab bar */}
-      <div className="sub-nav" role="tablist" aria-label="Main navigation">
-        {TABS.map(t => (
-          <button
-            key={t.id}
-            id={`tab-${t.id}`}
-            role="tab"
-            aria-selected={activeTab === t.id}
-            aria-controls={`tabpanel-${t.id}`}
-            className={`sub-nav-btn ${activeTab === t.id ? 'sub-nav-btn-active' : ''}`}
-            onClick={() => setActiveTab(t.id)}
-          >
-            <span className="sub-nav-icon" aria-hidden="true">{t.icon}</span>
-            <span>{t.label}</span>
-          </button>
-        ))}
-        {latest && (
-          <div className={`sub-nav-status badge-${latest.status.toLowerCase()}`} aria-live="polite" aria-label={`Status: ${latest.status}`}>
-            {latest.status}{latest.anomaly && <span className="anomaly-dot" aria-hidden="true" />}
-          </div>
-        )}
+    <div className="app-frame" data-assistant-open={assistantOpen || undefined}>
+      <div className="app-primary">
+        <a className="skip-link" href="#workspace-main">Skip to main content</a>
+        <Navbar view={view} hrefForView={hrefFor} onNavigate={navigate} theme={theme} toggleTheme={toggleTheme}
+          onOpenAssistant={view === 'fleet' ? null : () => setChatOpen(true)} unreadCount={unread} />
+        <main className="app-main" id="workspace-main" data-asset-view={assetView || undefined} tabIndex={-1}>
+          {assetView && (
+            <AssetHeader machine={machine} view={view} hrefFor={hrefFor} onNavigate={navigate}
+              onChangeMachine={changeMachine} modeBusy={modeBusy} latest={latest} stale={stale} sourceText={sourceText} />
+          )}
+          {notice && <Notice icon="alert" onDismiss={() => setNotice('')}>{notice}</Notice>}
+          {assetView && !stale && !waiting && mode.liveMode && !isDevice && !initializing && (
+            <Notice icon="device">Live readings are unavailable for {machine}. Showing {sourceText.toLowerCase()}.</Notice>
+          )}
+          {assetView && stale && <Notice icon="clock">New data is unavailable. The displayed values are last known readings.</Notice>}
+          {assetView && source === 'device-demo' && <Notice icon="device">Prototype stream: vibration, voltage, and current are sample values.</Notice>}
+          <Suspense fallback={<p className="app-loading" role="status"><Icon name="signal" size={18} />Loading {currentView.label.toLowerCase()}…</p>}>
+            {view === 'fleet' && (
+              <FleetPage hrefForAsset={(asset, view = 'dashboard') => hrefFor(view, asset)}
+                onOpenAsset={(asset, view = 'dashboard') => navigate(view, { machine: asset })}
+                liveMode={mode.reachable ? mode.liveMode : null} />
+            )}
+            {view === 'dashboard' && (
+              <AssetMonitor key={machine} machine={machine} latest={latest} source={source} stale={stale}
+                history={history} alerts={alerts} connected={connected} historyHref={hrefFor('analytics', machine, true)}
+                onOpenHistory={id => navigate('analytics', { eventHistory: true, eventId: id })}
+                onOpenTwin={() => navigate('twin')} onOpenDevice={() => navigate('device')}
+                onSimulateAnomaly={!stale && (source === 'simulation' || isDemoMode) ? triggerAnomaly : null}
+                anomalyDisabled={initializing || (mode.liveMode && !isDemoMode)} />
+            )}
+            {view === 'twin' && <TwinInspection sensorData={latest} status={latest?.status} theme={theme} machine={machine} stale={stale} />}
+            {view === 'analytics' && <PredictiveAnalytics key={machine} latest={latest} history={history} allAlerts={allAlerts} machine={machine}
+              focusEvents={route.eventHistory} focusEventId={route.eventId} stale={stale} />}
+            {view === 'device' && <>
+              <div className="device-target"><span>Target asset</span><AssetPicker {...pickerProps} /></div>
+              <ConnectDevice deviceStatus={deviceStatus} liveMode={mode.liveMode} machine={machine}
+                onToggleLiveMode={toggleMode} modeBusy={modeBusy} />
+            </>}
+            {view === 'settings' && <SettingsPage machine={machine} liveMode={mode.liveMode} onToggleLiveMode={toggleMode}
+              deviceStatus={deviceStatus} modeBusy={modeBusy} onTokenSave={() => setNotice('')} />}
+          </Suspense>
+        </main>
       </div>
-
-      {/* Tab content */}
-      <div
-        className="tab-content"
-        id={`tabpanel-${activeTab}`}
-        role="tabpanel"
-        aria-labelledby={`tab-${activeTab}`}
-      >
-        {activeTab === 'dashboard' && (
-          <>
-            <StatusBar data={latest} />
-            <div className="main-content">
-              <div className="main-left"><VibrationChart history={history} /></div>
-              <div className="main-right"><RightPanel history={history} /></div>
-            </div>
-            <AlertPanel alerts={alerts} />
-            <DiagnosticConsole latest={latest} history={history} />
-          </>
-        )}
-
-        {activeTab === '3d' && (
-          <div className="twin3d-page">
-            <div className="twin3d-sidebar">
-              <StatusBar data={latest} />
-              <AlertPanel alerts={alerts} />
-            </div>
-            <div className="twin3d-view">
-              <div className="twin3d-canvas-host">
-                <TwinView3D
-                  sensorData={latest}
-                  status={latest?.status ?? 'NORMAL'}
-                  theme={theme}
-                  machine={machine}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'analytics' && (
-          <PredictiveAnalytics latest={latest} history={history} allAlerts={allAlerts} />
-        )}
-
-        {activeTab === 'connect' && <ConnectDevice />}
-
-        {activeTab === 'settings' && (
-          <SettingsPage
-            machine={machine}
-            onChangeMachine={setMachine}
-            liveMode={liveMode}
-            onToggleLiveMode={handleToggleLiveMode}
-            deviceStatus={deviceStatus}
-          />
-        )}
-      </div>
-
-      {/* Mobile Anomaly FAB */}
-      <button className="button-fab-danger" onClick={triggerAnomaly} title="Trigger anomaly">⚡</button>
-
-      {/* Chat FAB */}
-      <button
-        className={`button-primary ${isCritical ? 'button-primary-critical' : ''}`}
-        onClick={chatOpen ? () => setChatOpen(false) : openChat}
-        title="AI Assistant"
-      >
-        🤖
-        <span className="button-primary-label">AI Assistant</span>
-        {unreadCount > 0 && <span className="button-primary-badge">{unreadCount}</span>}
-      </button>
-
-      {/* AI Alert toast overlay when panel is closed */}
-      {!chatOpen && unreadCount > 0 && (
-        <div className="ai-alert-overlay">
-          {aiAlerts.filter(a => !a.read).map(alert => (
-            <div key={alert.id} className="ai-alert-toast">
-              <div className="ai-alert-toast-header">
-                <span className="ai-alert-blink">⚠ AI ALERT</span>
-                <div className="ai-alert-toast-btns">
-                  <button onClick={() => ackAlert(alert.id)}>Acknowledge</button>
-                  <button onClick={() => { openChat(); }}>Open Chat</button>
-                </div>
-              </div>
-              <div className="ai-alert-toast-body">{alert.content.slice(0, 200)}{alert.content.length > 200 ? '…' : ''}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Chat panel */}
-      <ChatPanel
-        isOpen={chatOpen}
-        onClose={() => setChatOpen(false)}
-        snapshot={snapshot}
-        latest={latest}
-        aiAlerts={aiAlerts.filter(a => !a.read)}
-        onAckAlert={ackAlert}
-        status={latest?.status}
-        machine={machine}
-      />
+      <ChatPanel key={machine} isOpen={assistantOpen} onClose={() => setChatOpen(false)} snapshot={snapshot} latest={latest}
+        aiAlerts={machineAlerts.filter(alert => !alert.read)} onAckAlert={ackAlert} status={latest?.status} machine={machine} />
     </div>
   );
 }

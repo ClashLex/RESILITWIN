@@ -1,37 +1,36 @@
-export function buildSnapshot(latest, history, allAlerts, liveMode, machine = 'Motor MK7') {
-  const last10 = (history || []).slice(-10);
+import { sourceLabel } from './telemetry.js';
 
-  const vibTrend = last10.length > 2
-    ? last10[last10.length - 1].vibration - last10[0].vibration > 0.5  ? 'increasing'
-    : last10[last10.length - 1].vibration - last10[0].vibration < -0.5 ? 'decreasing'
-    : 'stable'
-    : 'stable';
+function trend(points, field, threshold) {
+  if (points.length < 3) return 'unknown';
+  const change = points.at(-1)[field] - points[0][field];
+  if (change > threshold) return 'increasing';
+  return change < -threshold ? 'decreasing' : 'stable';
+}
 
-  const tempTrend = last10.length > 2
-    ? last10[last10.length - 1].temperature - last10[0].temperature > 2  ? 'increasing'
-    : last10[last10.length - 1].temperature - last10[0].temperature < -2 ? 'decreasing'
-    : 'stable'
-    : 'stable';
-
+export function buildSnapshot(latest, history, alerts, liveMode, machine, connected = false, stale = false) {
+  const samples = history.filter(point => point.dataSource === latest?.dataSource).slice(-10);
   return {
     machine,
-    mode:      liveMode ? 'Live Device' : 'Simulation',
-    timestamp: new Date().toISOString(),
+    mode: sourceLabel(latest?.dataSource),
+    liveModeRequested: liveMode,
+    freshness: !latest ? 'unavailable' : stale ? 'last known' : 'current',
+    transport: connected ? 'connected' : 'disconnected',
+    timestamp: latest?.timestamp ?? null,
     sensors: {
-      vibration:   latest?.vibration   ?? 0,
-      temperature: latest?.temperature ?? 0,
-      voltage:     latest?.voltage     ?? 0,
-      current:     latest?.current     ?? 0,
-      rul:         latest?.rul         ?? 0,
-      status:      latest?.status      ?? 'NORMAL',
+      vibration: latest?.vibration ?? null,
+      temperature: latest?.temperature ?? null,
+      voltage: latest?.voltage ?? null,
+      current: latest?.current ?? null,
+      rul: latest?.rul ?? null,
+      status: latest?.status ?? null,
     },
-    recentAlerts: (allAlerts || []).slice(0, 5).map(a => ({
-      time: a.timestamp, severity: a.status, message: a.message,
+    recentAlerts: alerts.slice(0, 5).map(a => ({
+      time: a.timestamp, severity: a.severity, message: a.message, source: a.dataSource,
     })),
     trendSummary: {
-      vibrationTrend:     vibTrend,
-      tempTrend,
-      predictedFailureIn: latest?.rul != null ? `~${latest.rul} days` : 'unknown',
+      vibrationTrend: trend(samples, 'vibration', 0.5),
+      tempTrend: trend(samples, 'temperature', 2),
+      lifeEstimate: 'Unvalidated vibration-derived index (0–100); no units of time.',
     },
   };
 }
