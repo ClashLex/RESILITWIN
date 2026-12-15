@@ -4,6 +4,7 @@ import { ASSETS, formatTime, sourceLabel } from '../utils/telemetry.js';
 import { activateWorkspaceLink } from '../utils/workspaceLocation.js';
 import { useWebSocket } from '../hooks/useWebSocket.js';
 import FleetInventory from './FleetInventory.jsx';
+import FleetHeroArtwork from './FleetHeroArtwork.jsx';
 import './fleet.css';
 
 const FEATURED_ASSET = 'Motor MK7';
@@ -62,14 +63,18 @@ function FleetSummary({ items }) {
 }
 
 function FeaturedTwin({ item, href, onOpenAsset }) {
+  const [artworkFallback, setArtworkFallback] = useState(false);
   const { machine, asset, state, sample, stale } = item;
   const hasReading = Number.isFinite(sample?.vibration);
   const readingLabel = stale ? 'Last known vibration' : sample ? `Vibration · ${sample.status.toLowerCase()}` : 'Vibration';
   return (
     <section className="fleet-preview" aria-labelledby="fleet-preview-title">
       <div className="fleet-preview-stage" aria-hidden="true">
-        <span className="fleet-preview-tag">3D model preview</span>
-        <img src="/fleet-motor-mk7.webp" alt="" width="1200" height="760" fetchPriority="high" />
+        <span className="fleet-preview-tag">{artworkFallback ? 'Motor illustration' : '3D model preview'}</span>
+        {artworkFallback ? <FleetHeroArtwork className="fleet-preview-artwork" /> : (
+          <img src="/fleet-motor-mk7.webp" alt="" width="1200" height="760" fetchPriority="high"
+            onError={() => setArtworkFallback(true)} />
+        )}
       </div>
       <div className="fleet-preview-details">
         <div className="fleet-preview-identity">
@@ -139,7 +144,7 @@ export default function FleetPage({ hrefForAsset, onOpenAsset, liveMode = null }
       <header className="fleet-hero">
         <div className="fleet-hero-content">
           <p className="fleet-hero-kicker">
-            <Icon name="signal" size={15} /> Equipment operations <span className="fleet-demo-label">Demo website</span>
+            <img className="fleet-hero-mark" src="/resilitwin.svg" alt="" width="18" height="18" /> Equipment operations <span className="fleet-demo-label">Demo website</span>
           </p>
           <h1 id="fleet-title">See what <span>needs attention.</span></h1>
           <p className="fleet-intro">Monitor vibration and inspect each asset’s readings, 3D twin, and event history.</p>

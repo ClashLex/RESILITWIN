@@ -24,6 +24,15 @@
   text-transform: uppercase;
 }
 
+.fleet-hero-mark {
+  display: block;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
 .fleet-demo-label {
   padding: 3px 6px;
   border: 1px solid var(--line);

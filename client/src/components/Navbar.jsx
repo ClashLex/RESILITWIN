@@ -24,9 +24,9 @@ const pillStyle = {
   '--pn-tile': 'var(--surface-raised)',
   '--pn-tile-rim': 'inset 0 0 0 1px var(--line)',
   '--pn-h': '48px',
-  '--pn-inner': '40px',
-  '--pn-pad': '4px',
-  '--pn-x': '14px',
+  '--pn-inner': '44px',
+  '--pn-pad': '2px',
+  '--pn-x': '10px',
   '--pn-font': '13px'
 };
 
@@ -70,7 +70,7 @@ export default function Navbar({ view, hrefForView, onNavigate, onOpenAssistant,
       <div className="app-header-inner">
         <a className="app-brand" href={fleetHref} aria-label="ResiliTwin home"
           onClick={event => activateWorkspaceLink(event, () => onNavigate('fleet'))}>
-          <span className="app-brand-mark"><Icon name="mark" size={20} /></span>
+          <span className="app-brand-mark"><img src="/resilitwin.svg" alt="" width="30" height="30" /></span>
           <strong>ResiliTwin</strong>
         </a>
         {!isHome && <PillNav {...pillProps} className="app-primary-nav" ariaLabel="Operations"

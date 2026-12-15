@@ -29,9 +29,9 @@ const pillStyle = {
   '--pn-tile': 'var(--surface-raised)',
   '--pn-tile-rim': 'inset 0 0 0 1px var(--line)',
   '--pn-h': '48px',
-  '--pn-inner': '40px',
-  '--pn-pad': '4px',
-  '--pn-x': '14px',
+  '--pn-inner': '44px',
+  '--pn-pad': '2px',
+  '--pn-x': '10px',
   '--pn-font': '13px'
 };
 

@@ -44,6 +44,10 @@
   opacity: 0;
 }
 
+.pill-nav[data-collapsed]:not([data-open]) .pill-nav__panel {
+  pointer-events: none;
+}
+
 .pill-nav__rim {
   position: absolute;
   inset: 0;
