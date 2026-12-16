@@ -7,6 +7,20 @@ import { WebSocketServer } from 'ws';
 import { fileURLToPath } from 'node:url';
 import { MACHINES as machineConfigs, HISTORY_LIMIT, clamp, createSimulation, vibrationStatus } from '../shared/simulation.mjs';
 import { getMachineHistory, openHistory, telemetryAvailability } from './history.js';
+import {
+  DEFAULT_MAX_WS_CONNECTIONS,
+  DEFAULT_MAX_WS_CONNECTIONS_PER_IP,
+  DEFAULT_WS_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_WS_MAX_BUFFERED_BYTES,
+  DEFAULT_WS_TELEMETRY_RATE_LIMIT,
+  DEFAULT_WS_TELEMETRY_RATE_WINDOW_MS,
+  createConnectionTracker,
+  createMessageRateLimiter,
+  getClientIp,
+  heartbeatSweep,
+  parsePositiveInt,
+  safeBroadcast as broadcastWithBackpressure,
+} from './ws-limits.js';
 
 dotenv.config({ path: new URL('.env', import.meta.url), quiet: true });
 
@@ -43,6 +57,16 @@ const lastDeviceMessageTime = Object.create(null);
 const chatRateBuckets = new Map();
 const CHAT_RATE_LIMIT = 10;
 const CHAT_RATE_WINDOW_MS = 60_000;
+const MAX_WS_CONNECTIONS = parsePositiveInt(process.env.MAX_WS_CONNECTIONS, DEFAULT_MAX_WS_CONNECTIONS);
+const MAX_WS_CONNECTIONS_PER_IP = parsePositiveInt(process.env.MAX_WS_CONNECTIONS_PER_IP, DEFAULT_MAX_WS_CONNECTIONS_PER_IP);
+const WS_HEARTBEAT_INTERVAL_MS = parsePositiveInt(process.env.WS_HEARTBEAT_INTERVAL_MS, DEFAULT_WS_HEARTBEAT_INTERVAL_MS);
+const WS_MAX_BUFFERED_BYTES = parsePositiveInt(process.env.WS_MAX_BUFFERED_BYTES, DEFAULT_WS_MAX_BUFFERED_BYTES);
+const WS_TELEMETRY_RATE_LIMIT = parsePositiveInt(process.env.WS_TELEMETRY_RATE_LIMIT, DEFAULT_WS_TELEMETRY_RATE_LIMIT);
+const WS_TELEMETRY_RATE_WINDOW_MS = parsePositiveInt(process.env.WS_TELEMETRY_RATE_WINDOW_MS, DEFAULT_WS_TELEMETRY_RATE_WINDOW_MS);
+const wsConnections = createConnectionTracker({
+  maxConnections: MAX_WS_CONNECTIONS,
+  maxConnectionsPerIp: MAX_WS_CONNECTIONS_PER_IP,
+});
 
 function safeTokenEqual(expected, actual) {
   if (!expected) return true;
@@ -87,6 +111,10 @@ const machineStates = new Map(MACHINES.map(machine => {
 const saveHistory = await openHistory(process.env.TELEMETRY_HISTORY_FILE, machineStates);
 if (saveHistory) setInterval(saveHistory, 5000).unref();
 
+function safeBroadcast(machine, msg) {
+  return broadcastWithBackpressure(wss.clients, machine, msg, WS_MAX_BUFFERED_BYTES);
+}
+
 function pushAndBroadcast(machine, data) {
   const state = machineStates.get(machine);
   if (!state) return;
@@ -97,11 +125,7 @@ function pushAndBroadcast(machine, data) {
   state.history.splice(index < 0 ? state.history.length : index, 0, data);
   if (state.history.length > HISTORY_LIMIT) state.history.shift();
   const msg = JSON.stringify({ type: 'sensor', data, availability: machineAvailability(machine) });
-  wss.clients.forEach(c => {
-    if (c.readyState === 1 && c.machine === machine) {
-      c.send(msg);
-    }
-  });
+  safeBroadcast(machine, msg);
 }
 
 /* ── REST ─────────────────────────────────────────────── */
@@ -321,9 +345,42 @@ app.get([...assetPages, '/devices', '/settings'], (_, res) => {
 });
 
 const server = http.createServer(app);
-const wss    = new WebSocketServer({ server, maxPayload: 4096 });
+const wss    = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+
+server.on('upgrade', (req, socket, head) => {
+  const ip = getClientIp(req);
+  if (!wsConnections.canAccept(ip)) {
+    if (!socket.destroyed) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+    }
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const release = wsConnections.acquire(ip);
+    if (!release) {
+      ws.close(1008, 'Too many connections');
+      return;
+    }
+    ws.releaseConnection = release;
+    wss.emit('connection', ws, req);
+  });
+});
 
 wss.on('connection', (ws, req) => {
+  const release = ws.releaseConnection ?? (() => {});
+  ws.on('close', release);
+  ws.on('error', (e) => {
+    console.error('WS error:', e.message);
+    release();
+    if (ws.readyState === 0 || ws.readyState === 1) ws.terminate();
+  });
+
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
   const url = new URL(req.url, 'http://localhost');
   if ((url.pathname !== '/ws' && url.pathname !== '/') ||
       (req.headers.origin && permittedOrigins?.length && !permittedOrigins.includes(req.headers.origin))) {
@@ -347,8 +404,13 @@ wss.on('connection', (ws, req) => {
   }));
 
   const canSendTelemetry = safeTokenEqual(DEVICE_WS_TOKEN, params.get('token') || '');
+  const allowTelemetryMessage = createMessageRateLimiter({
+    maxMessages: WS_TELEMETRY_RATE_LIMIT,
+    windowMs: WS_TELEMETRY_RATE_WINDOW_MS,
+  });
   ws.on('message', (raw) => {
     if (!canSendTelemetry) return;
+    if (!allowTelemetryMessage()) return;
     try {
       const data = JSON.parse(raw.toString());
       if (!data || Array.isArray(data) || typeof data !== 'object' ||
@@ -377,11 +439,14 @@ wss.on('connection', (ws, req) => {
       }
     } catch {}
   });
-
-  ws.on('error', (e) => console.error('WS error:', e.message));
 });
 
-setInterval(() => {
+const heartbeatInterval = setInterval(() => {
+  heartbeatSweep(wss.clients);
+}, WS_HEARTBEAT_INTERVAL_MS);
+heartbeatInterval.unref();
+
+const broadcastInterval = setInterval(() => {
   for (const [m, state] of machineStates) {
     if (!liveMode) {
       const data = state.simulate(Date.now(), state.anomalyPending);
@@ -389,11 +454,18 @@ setInterval(() => {
       pushAndBroadcast(m, data);
     }
     const msg = JSON.stringify({ type: 'status', availability: machineAvailability(m) });
-    wss.clients.forEach(c => {
-      if (c.readyState === 1 && c.machine === m) c.send(msg);
-    });
+    safeBroadcast(m, msg);
   }
 }, 1000);
 
+wss.on('close', () => {
+  clearInterval(heartbeatInterval);
+  clearInterval(broadcastInterval);
+});
+
 const PORT = process.env.PORT || 3001;
-server.listen(PORT, () => console.log(`Server → http://localhost:${PORT}`));
+server.listen(PORT, () => {
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address ? address.port : PORT;
+  console.log(`Server → http://localhost:${actualPort}`);
+});
