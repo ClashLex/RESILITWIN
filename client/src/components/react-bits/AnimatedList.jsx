@@ -134,7 +134,7 @@ export default function AnimatedList({
             return (
               <div key={entry.id ?? index} ref={element => { itemRefs.current[index] = element; }}
                 id={`${baseId}-${index}`} className={`animated-list__item ${itemClassName}`.trim()}
-                role="option" aria-selected={isSelected} aria-label={entry.ariaLabel}
+                role="option" aria-selected={isSelected} aria-label={entry.ariaLabel || undefined}
                 data-index={index} data-selected={isSelected ? '' : undefined}
                 onClick={() => choose(item, index)}>
                 {renderItem ? renderItem(item, index, isSelected) : (

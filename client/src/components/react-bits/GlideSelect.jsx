@@ -49,6 +49,7 @@ export default function GlideSelect({
   rememberPosition = true,
   disabled = false,
   ariaLabel = 'Select',
+  ariaLabelledBy,
   className = '',
   icon
 }) {
@@ -203,6 +204,11 @@ export default function GlideSelect({
 
   const origin = `${side === 'bottom' ? 'top' : 'bottom'} ${align}`;
   const selectedItem = selected >= 0 ? items[selected] : null;
+  const labelId = `${id}-label`;
+  const valueId = `${id}-value`;
+  const listLabelledBy = ariaLabelledBy || (ariaLabel ? labelId : undefined);
+  const triggerLabelledBy = [listLabelledBy, valueId].filter(Boolean).join(' ');
+  const isMounted = phase !== 'closed';
   return (
     <div ref={rootRef} className={`glide-select${className ? ` ${className}` : ''}`} data-size={size} data-disabled={disabled ? '' : undefined}
       style={{
@@ -214,18 +220,21 @@ export default function GlideSelect({
         '--gs-glide': `${glideDuration}ms`, '--gs-origin': origin
       }}
       onAnimationEnd={e => { if (e.animationName === 'gs-swap' && rootRef.current) delete rootRef.current.dataset.swap; }}>
+      {!ariaLabelledBy && ariaLabel ? <span id={labelId} className="visually-hidden">{ariaLabel}</span> : null}
       <button ref={triggerRef} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={phase === 'open'}
-        aria-controls={`${id}-list`} aria-activedescendant={active !== null ? `${id}-${active}` : undefined} aria-label={ariaLabel}
+        aria-controls={isMounted ? `${id}-list` : undefined}
+        aria-activedescendant={isMounted && active !== null ? `${id}-${active}` : undefined}
+        aria-labelledby={triggerLabelledBy || undefined}
         disabled={disabled || !items.length} className="glide-select__trigger"
         onPointerDown={e => { if (e.button !== 0 || disabled) return; e.currentTarget.focus({ preventScroll: true }); if (phase === 'open') close('pop'); else open(false); }}
         onClick={e => { if (e.detail !== 0) return; if (phase === 'open') close('instant'); else open(true); }} onKeyDown={onTriggerKey}>
         {(selectedItem?.icon ?? icon) && <Icon name={selectedItem?.icon ?? icon} size={17} />}
-        <span className="glide-select__label" key={current} data-empty={selected < 0 ? '' : undefined}>{selected >= 0 ? items[selected].label : placeholder}</span>
+        <span id={valueId} className="glide-select__label" key={current} data-empty={selected < 0 ? '' : undefined}>{selected >= 0 ? items[selected].label : placeholder}</span>
         <span className="glide-select__chevron" aria-hidden="true"><Icon name="down" size={14} /></span>
       </button>
-      {phase !== 'closed' ? (
+      {isMounted ? (
         <div ref={menuRef} className="glide-select__menu" data-state="open" data-side={side} data-align={align}>
-          <div id={`${id}-list`} role="listbox" aria-label={ariaLabel} className="glide-select__list" data-live={active !== null ? '' : undefined}
+          <div id={`${id}-list`} role="listbox" aria-labelledby={listLabelledBy} className="glide-select__list" data-live={active !== null ? '' : undefined}
             onPointerOver={onListOver} onPointerLeave={() => { if (!scrub.current && !rememberPosition) setActive(null); }}
             onPointerDown={onListDown} onPointerMove={onListMove} onPointerUp={onListUp} onPointerCancel={onListUp} onLostPointerCapture={onListUp}>
             <span ref={pillRef} className="glide-select__pill" aria-hidden="true" />

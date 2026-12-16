@@ -14,6 +14,8 @@ export default function BellToggle({
   offLabel = 'OFF',
   onLabel = 'ON',
   label = 'Toggle',
+  ariaLabelledBy,
+  ariaDescribedBy,
   onChange,
   disabled = false,
   className = '',
@@ -34,7 +36,9 @@ export default function BellToggle({
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={label}
+        aria-label={ariaLabelledBy ? undefined : label}
+        aria-labelledby={ariaLabelledBy || undefined}
+        aria-describedby={ariaDescribedBy || undefined}
         aria-busy={disabled || undefined}
         className="bell-toggle__button"
         disabled={disabled}

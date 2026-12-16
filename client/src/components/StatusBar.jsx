@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useRef } from 'react';
 import { vibrationStatus } from '../../../shared/simulation.mjs';
 
 export const METRICS = [
@@ -16,7 +16,6 @@ function sampleChange(value, previous, digits) {
 }
 
 export default function StatusBar({ history, channel, onSelect }) {
-  const id = useId();
   const buttonsRef = useRef([]);
   const current = history.at(-1);
   const previous = history.at(-2);
@@ -43,11 +42,10 @@ export default function StatusBar({ history, channel, onSelect }) {
         const change = sampleChange(value, previous?.[metric.key], metric.digits);
         return (
           <button key={metric.key} type="button" ref={element => { buttonsRef.current[index] = element; }}
-            aria-pressed={channel === metric.key} aria-label={metric.label}
-            aria-describedby={`${id}-${metric.key}`} onClick={() => onSelect(metric.key)}
+            aria-pressed={channel === metric.key} onClick={() => onSelect(metric.key)}
             onKeyDown={event => onTileKeyDown(event, index)}>
             <span className="sensor-strip-label">{metric.label}</span>
-            <span id={`${id}-${metric.key}`}>
+            <span>
               <span className={`sensor-strip-reading ${status ? `tone-${status}` : ''}`}>
                 <strong>{hasReading ? value.toFixed(metric.digits) : '—'}</strong> <small>{metric.unit}</small>
               </span>

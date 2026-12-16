@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import ActionButton from './ActionButton.jsx';
 import Icon from './Icon.jsx';
 import { sourceLabel } from '../utils/telemetry.js';
@@ -29,6 +29,7 @@ function downloadCSV(alerts) {
 }
 
 export default function FullAlertLog({ allAlerts, focusEvents, focusEventId, canInspect, onInspectEvent, selectedId }) {
+  const exportHintId = useId();
   const sectionRef = useRef(null);
   const linkedRef = useRef(null);
   const visited = useRef(null);
@@ -61,9 +62,10 @@ export default function FullAlertLog({ allAlerts, focusEvents, focusEventId, can
           <h2 id="an-alert-title">Vibration events</h2>
           <span>{allAlerts.length} retained · newest first</span>
         </div>
-        <ActionButton className="button" onClick={() => downloadCSV(filtered)} disabled={!filtered.length} aria-label="Export filtered events as CSV">
+        <ActionButton className="button" onClick={() => downloadCSV(filtered)} disabled={!filtered.length} aria-describedby={exportHintId}>
           <Icon name="download" size={16} /> Export CSV
         </ActionButton>
+        <span id={exportHintId} className="visually-hidden">Exports the currently filtered vibration events as a CSV file</span>
       </header>
       {focusEvents && focusEventId && !hasLinkedEvent && (
         <p className="an-event-status" role="status">The linked event is outside the retained event history.</p>

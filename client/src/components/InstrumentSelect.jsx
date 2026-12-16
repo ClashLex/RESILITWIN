@@ -2,10 +2,11 @@ import React from 'react';
 import GlideSelect from './react-bits/GlideSelect.jsx';
 import './instruments.css';
 
-export default function InstrumentSelect({ label, value, options, onChange, disabled, icon, className = '' }) {
+export default function InstrumentSelect({ label, ariaLabelledBy, value, options, onChange, disabled, icon, className = '' }) {
   return (
     <GlideSelect
       ariaLabel={label}
+      ariaLabelledBy={ariaLabelledBy}
       className={className}
       options={options}
       value={value}
