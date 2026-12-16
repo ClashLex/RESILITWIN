@@ -72,6 +72,42 @@ for (const [machine, expectedIds] of Object.entries(contracts)) {
       assert.ok(!rotorBounds.isEmpty(), 'the rotor contains visible geometry');
       assert.ok(anchorBounds.containsBox(rotorBounds), 'the rotor is part of the assembly');
       assert.ok(anchorBounds.containsPoint(rotor.position), 'the rotation axis is within the assembly');
+
+      rotor.updateMatrixWorld(true);
+      const rotorInverse = rotor.matrixWorld.clone().invert();
+      const relativeMatrix = new THREE.Matrix4();
+      const localPosition = new THREE.Vector3();
+      const localQuaternion = new THREE.Quaternion();
+      const localScale = new THREE.Vector3();
+      const symmetryAxis = new THREE.Vector3();
+      let rotorShadowCasters = 0;
+      rotor.traverse(object => {
+        if (!object.isMesh || !object.castShadow) return;
+        rotorShadowCasters += 1;
+        assert.ok(!object.isInstancedMesh, 'rotating shadow casters are not instanced off-axis meshes');
+        relativeMatrix.multiplyMatrices(rotorInverse, object.matrixWorld);
+        relativeMatrix.decompose(localPosition, localQuaternion, localScale);
+        assert.ok(
+          Math.abs(localPosition.y) < 1e-6 && Math.abs(localPosition.z) < 1e-6,
+          `rotating shadow caster must lie on the X axis (got y=${localPosition.y}, z=${localPosition.z})`,
+        );
+        const { type, parameters } = object.geometry;
+        if (type === 'CylinderGeometry') {
+          symmetryAxis.set(0, 1, 0).applyQuaternion(localQuaternion);
+          assert.ok(Math.abs(symmetryAxis.x) > 1 - 1e-6, 'rotating cylinder shadow caster must align with the X axis');
+          assert.ok(Math.abs(localScale.x - localScale.z) < 1e-6, 'rotating cylinder shadow caster must have uniform radial scale');
+          assert.ok(Math.abs((parameters?.thetaLength ?? Math.PI * 2) - Math.PI * 2) < 1e-6, 'rotating cylinder shadow caster must be a full revolution');
+        } else if (type === 'TorusGeometry') {
+          symmetryAxis.set(0, 0, 1).applyQuaternion(localQuaternion);
+          assert.ok(Math.abs(symmetryAxis.x) > 1 - 1e-6, 'rotating torus shadow caster must align with the X axis');
+          assert.ok(Math.abs(localScale.x - localScale.y) < 1e-6, 'rotating torus shadow caster must have uniform radial scale');
+          assert.ok(Math.abs((parameters?.arc ?? Math.PI * 2) - Math.PI * 2) < 1e-6, 'rotating torus shadow caster must be a full revolution');
+        } else {
+          assert.fail(`rotating shadow caster uses non-coaxial geometry: ${type}`);
+        }
+      });
+      assert.ok(rotorShadowCasters > 0, 'the rotor has coaxial shadow-casting geometry');
+
       rotor.rotation.x = Math.PI / 2;
       const spunBounds = new THREE.Box3().setFromObject(rotor);
       assert.ok(anchorBounds.containsBox(spunBounds), 'the rotor remains within the assembly during rotation');

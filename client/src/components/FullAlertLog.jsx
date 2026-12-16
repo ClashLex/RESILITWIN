@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import ActionButton from './ActionButton.jsx';
 import Icon from './Icon.jsx';
+import { getTimestampMs } from '../hooks/useWebSocket.js';
 import { sourceLabel } from '../utils/telemetry.js';
 import { eventHistoryAnchor } from '../utils/workspaceLocation.js';
 
@@ -8,9 +9,9 @@ const categories = [
   ['all', 'All'], ['critical', 'Critical'], ['warning', 'Warning'], ['normal', 'Normal'],
 ];
 
-function displayTime(timestamp) {
-  const time = Date.parse(timestamp);
-  return Number.isFinite(time) ? new Date(time).toISOString() : String(timestamp ?? 'Time unavailable');
+function displayTime(alert) {
+  const time = getTimestampMs(alert);
+  return Number.isFinite(time) ? new Date(time).toISOString() : String(alert?.timestamp ?? 'Time unavailable');
 }
 
 function downloadCSV(alerts) {
@@ -34,9 +35,24 @@ export default function FullAlertLog({ allAlerts, focusEvents, focusEventId, can
   const linkedRef = useRef(null);
   const visited = useRef(null);
   const [filter, setFilter] = useState('all');
-  const newestFirst = [...allAlerts].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-  const filtered = filter === 'all' ? newestFirst : newestFirst.filter(alert => alert.severity.toLowerCase() === filter);
-  const hasLinkedEvent = Boolean(focusEventId && newestFirst.some(alert => alert.id === focusEventId));
+  const newestFirst = useMemo(() => {
+    let ordered = true;
+    for (let i = 1; i < allAlerts.length; i++) {
+      if (getTimestampMs(allAlerts[i - 1]) < getTimestampMs(allAlerts[i])) {
+        ordered = false;
+        break;
+      }
+    }
+    return ordered ? allAlerts : [...allAlerts].sort((a, b) => getTimestampMs(b) - getTimestampMs(a));
+  }, [allAlerts]);
+  const filtered = useMemo(
+    () => (filter === 'all' ? newestFirst : newestFirst.filter(alert => alert.severity.toLowerCase() === filter)),
+    [newestFirst, filter],
+  );
+  const hasLinkedEvent = useMemo(
+    () => Boolean(focusEventId && newestFirst.some(alert => alert.id === focusEventId)),
+    [focusEventId, newestFirst],
+  );
 
   useEffect(() => {
     if (!focusEvents) {
@@ -88,7 +104,7 @@ export default function FullAlertLog({ allAlerts, focusEvents, focusEventId, can
                   <span className="an-event-source">Source: {sourceLabel(alert.dataSource)}</span>
                 </div>
                 <div className="an-event-details">
-                  <time dateTime={alert.timestamp}>{displayTime(alert.timestamp)}</time>
+                  <time dateTime={alert.timestamp}>{displayTime(alert)}</time>
                   <span className={`an-event-severity tone-${severity}`}>Severity: {severity}</span>
                 </div>
                 {canInspect(alert) ? (

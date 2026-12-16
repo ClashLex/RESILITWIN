@@ -2,17 +2,20 @@ import express from 'express';
 import cors from 'cors';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import dotenv from 'dotenv';
 import { WebSocketServer } from 'ws';
 import { fileURLToPath } from 'node:url';
 import { MACHINES as machineConfigs, HISTORY_LIMIT, clamp, createSimulation, vibrationStatus } from '../shared/simulation.mjs';
-import { getMachineHistory, openHistory, telemetryAvailability } from './history.js';
+import { getMachineHistory, insertHistorySample, openHistory, telemetryAvailability } from './history.js';
+import { createOriginGuard } from './security.js';
 
 dotenv.config({ path: new URL('.env', import.meta.url), quiet: true });
 
 const app = express();
 const permittedOrigins = process.env.CLIENT_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean);
 app.use(cors(permittedOrigins?.length ? { origin: permittedOrigins } : {}));
+app.use('/api', createOriginGuard(permittedOrigins));
 app.use(express.json());
 
 /* ── OpenRouter client ─────────────────────────────────── */
@@ -36,6 +39,14 @@ Use actual values from the snapshot. Identify the data source and distinguish mi
 /* ── Sensor simulation state ───────────────────────────── */
 const DEVICE_TIMEOUT = 5000;
 const PROTOTYPE_SOURCES = new Set(['raspberry-pi', 'esp32', 'arduino-esp8266', 'nodemcu-esp8266']);
+const DEVICE_SOURCES = new Set(['device', 'device-demo']);
+const SOURCE_LABELS = {
+  device: 'Live device',
+  'device-demo': 'Device demo',
+  simulation: 'Server simulation',
+  demo: 'Local simulation',
+};
+const MAX_SNAPSHOT_BYTES = 4096;
 const MACHINES = Object.keys(machineConfigs);
 let activeMachine = 'Motor MK7';
 let liveMode              = false;
@@ -90,12 +101,7 @@ if (saveHistory) setInterval(saveHistory, 5000).unref();
 function pushAndBroadcast(machine, data) {
   const state = machineStates.get(machine);
   if (!state) return;
-  const timestamp = Date.parse(data.timestamp);
-  const existing = state.history.findIndex(sample => sample.timestamp === data.timestamp);
-  if (existing >= 0) state.history.splice(existing, 1);
-  const index = state.history.findIndex(sample => Date.parse(sample.timestamp) > timestamp);
-  state.history.splice(index < 0 ? state.history.length : index, 0, data);
-  if (state.history.length > HISTORY_LIMIT) state.history.shift();
+  insertHistorySample(state.history, data, HISTORY_LIMIT);
   const msg = JSON.stringify({ type: 'sensor', data, availability: machineAvailability(machine) });
   wss.clients.forEach(c => {
     if (c.readyState === 1 && c.machine === machine) {
@@ -146,6 +152,73 @@ function machineMode(machine) {
   return { liveMode, activeMachine, deviceStatus: availability.deviceStatus, availability };
 }
 
+function visibleSamples(history, isLiveMode) {
+  const lastIndex = isLiveMode
+    ? history.findLastIndex(sample => DEVICE_SOURCES.has(sample.dataSource))
+    : history.findLastIndex(sample => sample.dataSource === 'simulation');
+  if (lastIndex < 0) return [];
+  const window = history.slice(0, lastIndex + 1);
+  const source = window.at(-1).dataSource;
+  return window.slice(window.findLastIndex(sample => sample.dataSource !== source) + 1);
+}
+
+function trend(points, field, threshold) {
+  if (points.length < 3) return 'unknown';
+  const change = points.at(-1)[field] - points[0][field];
+  if (change > threshold) return 'increasing';
+  return change < -threshold ? 'decreasing' : 'stable';
+}
+
+function recentAlertsFromSamples(samples) {
+  const alerts = [];
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = samples[i];
+    const previous = i > 0 ? samples[i - 1] : null;
+    if (sample.status === previous?.status && sample.dataSource === previous?.dataSource) continue;
+    if (sample.status === 'NORMAL' && (!previous || previous.dataSource !== sample.dataSource)) continue;
+    const message = sample.status === 'NORMAL'
+      ? 'Vibration returned to the normal band'
+      : `${sample.status === 'CRITICAL' ? 'Critical' : 'Elevated'} vibration · ${sample.vibration.toFixed(2)} mm/s`;
+    alerts.push({
+      time: sample.timestamp,
+      severity: sample.status,
+      message,
+      source: sample.dataSource,
+    });
+  }
+  return alerts.reverse().slice(0, 5);
+}
+
+function buildServerSnapshot(machine) {
+  const history = machineStates.get(machine)?.history ?? [];
+  const availability = machineAvailability(machine);
+  const visible = visibleSamples(history, liveMode);
+  const latest = visible.at(-1) ?? null;
+  const samples = visible.slice(-10);
+  return {
+    machine,
+    mode: SOURCE_LABELS[latest?.dataSource] || 'Unknown source',
+    liveModeRequested: liveMode,
+    freshness: !latest ? 'unavailable' : availability.stale ? 'last known' : 'current',
+    transport: !liveMode ? 'connected' : availability.deviceStatus,
+    timestamp: latest?.timestamp ?? null,
+    sensors: {
+      vibration: latest?.vibration ?? null,
+      temperature: latest?.temperature ?? null,
+      voltage: latest?.voltage ?? null,
+      current: latest?.current ?? null,
+      rul: latest?.rul ?? null,
+      status: latest?.status ?? null,
+    },
+    recentAlerts: recentAlertsFromSamples(visible),
+    trendSummary: {
+      vibrationTrend: trend(samples, 'vibration', 0.5),
+      tempTrend: trend(samples, 'temperature', 2),
+      lifeEstimate: 'Unvalidated vibration-derived index (0–100); no units of time.',
+    },
+  };
+}
+
 app.get('/api/mode', (req, res) => {
   const machine = req.query.machine || activeMachine;
   if (!machineStates.has(machine)) return res.status(400).json({ error: 'Invalid machine' });
@@ -165,27 +238,42 @@ app.post('/api/mode', requireApiToken, (req, res) => {
 });
 
 app.post('/api/trigger-anomaly', requireApiToken, (req, res) => {
-  const machine = req.body?.machine || req.query.machine || activeMachine;
-  if (liveMode) return res.status(409).json({ error: 'Anomaly injection requires simulation mode.' });
-  const state = machineStates.get(machine);
-  if (state) {
-    state.anomalyPending = true;
-    console.log(`Anomaly triggered — vibration spiked for ${machine}`);
-    res.json({ ok: true, message: `Anomaly triggered for ${machine}` });
-  } else {
-    res.status(400).json({ error: `Invalid machine: ${machine}` });
+  if (!req.is('application/json')) {
+    return res.status(415).json({ error: 'Content-Type must be application/json' });
   }
+  const machine = req.body?.machine;
+  const state = typeof machine === 'string' ? machineStates.get(machine) : undefined;
+  if (!state) {
+    return res.status(400).json({ error: `Invalid machine: ${machine}` });
+  }
+  if (liveMode) return res.status(409).json({ error: 'Anomaly injection requires simulation mode.' });
+  state.anomalyPending = true;
+  console.log(`Anomaly triggered — vibration spiked for ${machine}`);
+  res.json({ ok: true, message: `Anomaly triggered for ${machine}` });
 });
 
 /* ── OpenRouter chat (SSE streaming) ───────────────────── */
 app.post('/api/chat', requireApiToken, async (req, res) => {
   const message = req.body?.message;
-  const systemSnapshot = req.body?.systemSnapshot;
   if (typeof message !== 'string' || !message.trim() || message.length > 8000) return res.status(400).json({ error: 'message must be a non-empty string of at most 8000 characters' });
+  const requestedMachine = req.body?.machine !== undefined
+    ? req.body.machine
+    : typeof req.body?.systemSnapshot?.machine === 'string'
+      ? req.body.systemSnapshot.machine
+      : activeMachine;
+  if (typeof requestedMachine !== 'string' || !machineStates.has(requestedMachine)) {
+    return res.status(400).json({ error: 'Invalid machine' });
+  }
   if (!OPENROUTER_API_KEY) {
     return res.status(503).json({ error: 'OPENROUTER_API_KEY is not configured on the server.' });
   }
   if (!consumeChatRate(req.ip)) return res.status(429).json({ error: 'Too many chat requests. Try again shortly.' });
+
+  const serverSnapshot = buildServerSnapshot(requestedMachine);
+  const serializedSnapshot = JSON.stringify(serverSnapshot);
+  if (Buffer.byteLength(serializedSnapshot, 'utf8') > MAX_SNAPSHOT_BYTES) {
+    return res.status(500).json({ error: 'Server telemetry snapshot exceeded maximum size.' });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -194,7 +282,7 @@ app.post('/api/chat', requireApiToken, async (req, res) => {
 
   const systemPrompt = SYSTEM_PROMPT_TEMPLATE.replace(
     '{{SYSTEM_SNAPSHOT}}',
-    () => JSON.stringify(systemSnapshot || {}, null, 2)
+    () => serializedSnapshot
   );
 
   const send = (obj) => { if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
@@ -381,7 +469,7 @@ wss.on('connection', (ws, req) => {
   ws.on('error', (e) => console.error('WS error:', e.message));
 });
 
-setInterval(() => {
+const simulationTimer = setInterval(() => {
   for (const [m, state] of machineStates) {
     if (!liveMode) {
       const data = state.simulate(Date.now(), state.anomalyPending);
@@ -394,6 +482,16 @@ setInterval(() => {
     });
   }
 }, 1000);
+simulationTimer.unref();
 
 const PORT = process.env.PORT || 3001;
-server.listen(PORT, () => console.log(`Server → http://localhost:${PORT}`));
+const isMainModule = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainModule) {
+  server.listen(PORT, () => {
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : PORT;
+    console.log(`Server → http://localhost:${port}`);
+  });
+}
+
+export { app, server, wss, buildServerSnapshot, machineStates, machineAvailability };
