@@ -206,14 +206,13 @@ test('integration: caps 150 concurrent connections, releases slots on close, and
   await closeAll(openedSockets);
 
   // Confirm per-IP slots were decremented and normal dashboard client receives history + live/sim updates
-  const client = await openClient(url);
-  assert.equal(client.opened, true, 'client should connect after previous connections closed');
-  t.after(() => closeAll([client.ws]));
-
   const receivedTypes = new Set();
-  await new Promise((resolve, reject) => {
+  const clientWs = new WebSocket(url);
+  t.after(() => closeAll([clientWs]));
+
+  const receivedAll = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`Timed out waiting for messages, saw: ${[...receivedTypes]}`)), 3000);
-    client.ws.on('message', (raw) => {
+    clientWs.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
       receivedTypes.add(msg.type);
       if (receivedTypes.has('history') && receivedTypes.has('sensor') && receivedTypes.has('status')) {
@@ -221,7 +220,22 @@ test('integration: caps 150 concurrent connections, releases slots on close, and
         resolve();
       }
     });
+    clientWs.once('error', (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
   });
+
+  await new Promise((resolve, reject) => {
+    clientWs.once('open', resolve);
+    clientWs.once('unexpected-response', (_req, res) => {
+      res.resume();
+      reject(new Error(`Unexpected HTTP status ${res.statusCode}`));
+    });
+    clientWs.once('error', reject);
+  });
+
+  await receivedAll;
 });
 
 test('integration: enforces global MAX_WS_CONNECTIONS cap', async (t) => {

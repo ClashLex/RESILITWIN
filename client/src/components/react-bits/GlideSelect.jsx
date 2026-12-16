@@ -230,7 +230,7 @@ export default function GlideSelect({
             onPointerDown={onListDown} onPointerMove={onListMove} onPointerUp={onListUp} onPointerCancel={onListUp} onLostPointerCapture={onListUp}>
             <span ref={pillRef} className="glide-select__pill" aria-hidden="true" />
             {items.map((it, i) => (
-              <div key={it.value} id={`${id}-${i}`} role="option" aria-selected={i === selected} data-index={i} className="glide-select__option"
+              <div key={it.value} id={`${id}-${i}`} role="option" aria-selected={i === selected} data-index={i} data-active={i === active ? '' : undefined} className="glide-select__option"
                 onClick={e => { if (e.detail === 0) pick(i, true); }}>
                 {it.icon && <span className="glide-select__icon" aria-hidden="true"><Icon name={it.icon} size={16} /></span>}
                 <span className="glide-select__name"><strong>{it.label}</strong>{it.detail && <small>{it.detail}</small>}</span>
