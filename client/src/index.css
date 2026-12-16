@@ -12,6 +12,8 @@
   --warning: light-dark(#494949, #d0d0d0);
   --critical: light-dark(#000000, #ffffff);
   --accent-ink: light-dark(#ffffff, #080808);
+  --focus-ring-outer: var(--accent);
+  --focus-ring-inner: var(--accent-ink);
   --soft-accent: color-mix(in srgb, var(--accent) 9%, transparent);
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   --font: "Manrope", system-ui, sans-serif;
@@ -45,7 +47,7 @@ input, textarea { caret-color: var(--text); }
 button { cursor: pointer; }
 button:disabled, select:disabled { cursor: not-allowed; opacity: .55; }
 button, a, input, select, textarea, summary { -webkit-tap-highlight-color: transparent; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+:focus-visible { outline: 2px solid var(--focus-ring-outer); outline-offset: 4px; }
 a { color: var(--accent); }
 svg { flex-shrink: 0; }
 h1, h2, h3, p, dl, dd { margin: 0; }
