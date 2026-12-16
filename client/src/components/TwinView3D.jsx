@@ -3,7 +3,7 @@ import Icon from './Icon.jsx';
 import InstrumentSlider from './InstrumentSlider.jsx';
 import EquipmentDrawing from './EquipmentDrawing.jsx';
 import { twinMetaFor } from './twin/machines.js';
-import { createEquipmentViewport, DEFAULT_ZOOM } from './twin/viewport.js';
+import { createEquipmentViewport, DEFAULT_ZOOM, ORBIT_STEP } from './twin/viewport.js';
 import './twin.css';
 
 export { twinMetaFor } from './twin/machines.js';
@@ -122,6 +122,26 @@ function ViewTool({ icon, label, ...props }) {
   );
 }
 
+const orbitActions = [
+  { label: 'Orbit left', deltaTheta: ORBIT_STEP, deltaPhi: 0, iconClass: 'rt3d-orbit-icon-left' },
+  { label: 'Orbit right', deltaTheta: -ORBIT_STEP, deltaPhi: 0, iconClass: 'rt3d-orbit-icon-right' },
+  { label: 'Tilt up', deltaTheta: 0, deltaPhi: -ORBIT_STEP, iconClass: 'rt3d-orbit-icon-up' },
+  { label: 'Tilt down', deltaTheta: 0, deltaPhi: ORBIT_STEP, iconClass: 'rt3d-orbit-icon-down' },
+];
+
+function OrbitControls({ onOrbit, disabled }) {
+  return (
+    <div className="rt3d-orbit-control" role="group" aria-label="Camera orbit">
+      {orbitActions.map(({ label, deltaTheta, deltaPhi, iconClass }) => (
+        <button key={label} type="button" className="rt3d-orbit-step" aria-label={label} title={label}
+          disabled={disabled} onClick={() => onOrbit(deltaTheta, deltaPhi)}>
+          <Icon name="chevron" size={17} className={iconClass} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ZoomControls({ zoom, onZoom, disabled }) {
   return (
     <div className="rt3d-zoom-control" role="group" aria-label="Camera zoom">
@@ -234,9 +254,10 @@ function TwinView3DInner({
         ref={mountRef}
         className="rt3d-stage"
         tabIndex={failed || !loaded ? -1 : 0}
-        role="group"
+        role="application"
+        aria-roledescription="3D model viewer"
         aria-hidden={failed || !loaded ? true : undefined}
-        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Plus = -"
         aria-label={`${machine} 3D model`}
         aria-describedby={loaded ? hintId : undefined}
         onKeyDown={event => {
@@ -255,6 +276,7 @@ function TwinView3DInner({
           <div className="rt3d-bottombar">
             <div className="rt3d-hud-main">
               <ZoomControls zoom={zoom} onZoom={value => viewportRef.current?.setZoom(value)} disabled={!loaded} />
+              <OrbitControls onOrbit={(deltaTheta, deltaPhi) => viewportRef.current?.stepOrbit(deltaTheta, deltaPhi)} disabled={!loaded} />
               <div className="rt3d-toolbar" role="group" aria-label="3D view controls">
                 <ViewTool icon="play" label="Motion" aria-pressed={running && !reducedMotion} disabled={!loaded || reducedMotion}
                   aria-describedby={reducedMotion ? noteId : undefined} title="Toggle illustrative shaft and vibration motion"
@@ -271,7 +293,8 @@ function TwinView3DInner({
               <p id={hintId} className="rt3d-hint">
                 <span className="rt3d-pointer-hint">Drag to orbit. Click the model to enable wheel zoom.</span>
                 <span className="rt3d-touch-hint">Swipe sideways to orbit. Pinch to zoom.</span>
-                <span className="visually-hidden">On the model, use the arrow keys to orbit and plus or minus to zoom.</span>
+                {' '}
+                <span>On the model, use the arrow keys to orbit and plus or minus to zoom.</span>
               </p>
               {controlNote && <p id={noteId} className="rt3d-hud-note">{controlNote}</p>}
               {!embedded && (
