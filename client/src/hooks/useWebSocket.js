@@ -8,21 +8,43 @@ const ALERT_LIMIT = 200;
 const DEVICE_SOURCES = new Set(['device', 'device-demo']);
 const INITIAL = { latest: null, history: [], alerts: [], allAlerts: [], connected: false, initializing: true, isDemoMode: false, stale: false, staleReason: null };
 
+const parsedTimestamps = new WeakMap();
+
+export function getTimestampMs(item) {
+  if (!item || typeof item !== 'object') return NaN;
+  let timestamp = parsedTimestamps.get(item);
+  if (timestamp === undefined) {
+    timestamp = Date.parse(item.timestamp);
+    parsedTimestamps.set(item, timestamp);
+  }
+  return timestamp;
+}
+
 export function normalizeSample(data) {
-  if (!data || !Number.isFinite(Date.parse(data.timestamp))) return null;
+  const timestamp = data ? Date.parse(data.timestamp) : NaN;
+  if (!Number.isFinite(timestamp)) return null;
   if (!SENSOR_KEYS.every((key) => Number.isFinite(data[key]))) return null;
   if (!['NORMAL', 'WARNING', 'CRITICAL'].includes(data.status)) return null;
   const dataSource = ['device', 'device-demo', 'simulation'].includes(data.dataSource)
     ? data.dataSource : data.source ? 'device' : 'simulation';
-  return { ...data, dataSource, rul: Number.isFinite(data.rul) ? Math.min(100, Math.max(0, data.rul)) : null };
+  const sample = { ...data, dataSource, rul: Number.isFinite(data.rul) ? Math.min(100, Math.max(0, data.rul)) : null };
+  parsedTimestamps.set(sample, timestamp);
+  return sample;
 }
 
 export function mergeSamples(current, incoming) {
   const byTimestamp = new Map(current.map(sample => [sample.timestamp, sample]));
   for (const sample of incoming) byTimestamp.set(sample.timestamp, sample);
-  return [...byTimestamp.values()]
-    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
-    .slice(-HISTORY_LIMIT);
+  const merged = [...byTimestamp.values()];
+  let ordered = true;
+  for (let i = 1; i < merged.length; i++) {
+    if (getTimestampMs(merged[i - 1]) > getTimestampMs(merged[i])) {
+      ordered = false;
+      break;
+    }
+  }
+  if (!ordered) merged.sort((a, b) => getTimestampMs(a) - getTimestampMs(b));
+  return merged.slice(-HISTORY_LIMIT);
 }
 
 function sampleKey(sample) {
@@ -35,13 +57,54 @@ function makeAlert(data, previous) {
   const message = data.status === 'NORMAL'
     ? 'Vibration returned to the normal band'
     : `${data.status === 'CRITICAL' ? 'Critical' : 'Elevated'} vibration · ${data.vibration.toFixed(2)} mm/s`;
-  return {
+  const alert = {
     id: `${data.dataSource}:${data.timestamp}:${data.status}`,
     timestamp: data.timestamp,
     severity: data.status,
     message,
     dataSource: data.dataSource,
   };
+  parsedTimestamps.set(alert, getTimestampMs(data));
+  return alert;
+}
+
+export function recordAlerts(samples, merged, currentAlerts, knownSampleKeys) {
+  if (!samples.length) return currentAlerts;
+  let mergedIndexByKey = null;
+  let existingIds = null;
+  let added = null;
+
+  for (const sample of samples) {
+    const key = sampleKey(sample);
+    if (knownSampleKeys.has(key)) continue;
+    knownSampleKeys.add(key);
+    if (!mergedIndexByKey) {
+      mergedIndexByKey = new Map();
+      for (let i = 0; i < merged.length; i++) {
+        const mergedKey = sampleKey(merged[i]);
+        if (!mergedIndexByKey.has(mergedKey)) mergedIndexByKey.set(mergedKey, i);
+      }
+    }
+    const index = mergedIndexByKey.get(key);
+    const alert = makeAlert(sample, index !== undefined && index > 0 ? merged[index - 1] : null);
+    if (alert) {
+      if (!existingIds) existingIds = new Set(currentAlerts.map(item => item.id));
+      if (!existingIds.has(alert.id)) {
+        existingIds.add(alert.id);
+        if (!added) added = [];
+        added.push(alert);
+      }
+    }
+  }
+
+  while (knownSampleKeys.size > HISTORY_LIMIT * 3) {
+    knownSampleKeys.delete(knownSampleKeys.values().next().value);
+  }
+
+  if (!added) return currentAlerts;
+  return [...currentAlerts, ...added]
+    .sort((a, b) => getTimestampMs(b) - getTimestampMs(a))
+    .slice(0, ALERT_LIMIT);
 }
 
 export function visibleSamples(history, liveMode) {
@@ -80,9 +143,23 @@ export function useWebSocket(machine = 'Motor MK7', { enabled = true } = {}) {
     let allAlerts = previous?.alerts ?? [];
     const knownSampleKeys = new Set(previous?.sampleKeys);
     const simulate = createSimulation(machine, 'demo');
+    let cachedVisibleInput = null;
+    let cachedVisibleMode = undefined;
+    let cachedVisibleOutput = [];
 
     function publish() {
-      const history = usingDemo ? demoHistory : visibleSamples(serverHistory, availability?.liveMode);
+      let history;
+      if (usingDemo) {
+        history = demoHistory;
+      } else {
+        const liveMode = availability?.liveMode;
+        if (cachedVisibleInput !== serverHistory || cachedVisibleMode !== liveMode) {
+          cachedVisibleInput = serverHistory;
+          cachedVisibleMode = liveMode;
+          cachedVisibleOutput = visibleSamples(serverHistory, liveMode);
+        }
+        history = cachedVisibleOutput;
+      }
       const latest = history.at(-1) ?? null;
       const isDevice = DEVICE_SOURCES.has(latest?.dataSource);
       const stale = !usingDemo && Boolean(latest) && (!connected || (isDevice && (availability ? availability.stale : !latestDeviceStream)));
@@ -103,29 +180,13 @@ export function useWebSocket(machine = 'Motor MK7', { enabled = true } = {}) {
       });
     }
 
-    function recordAlerts(samples, merged) {
-      for (const sample of samples) {
-        const key = sampleKey(sample);
-        if (knownSampleKeys.has(key)) continue;
-        knownSampleKeys.add(key);
-        const index = merged.findIndex(point => sampleKey(point) === key);
-        const alert = makeAlert(sample, index > 0 ? merged[index - 1] : null);
-        if (alert && !allAlerts.some(item => item.id === alert.id)) {
-          allAlerts = [...allAlerts, alert].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, ALERT_LIMIT);
-        }
-      }
-      while (knownSampleKeys.size > HISTORY_LIMIT * 3) {
-        knownSampleKeys.delete(knownSampleKeys.values().next().value);
-      }
-    }
-
     function retainDeviceReadings() {
       return availability?.liveMode ?? DEVICE_SOURCES.has(serverHistory.at(-1)?.dataSource);
     }
 
     function recordDemo(sample) {
       demoHistory = mergeSamples(demoHistory, [sample]);
-      recordAlerts([sample], demoHistory);
+      allAlerts = recordAlerts([sample], demoHistory, allAlerts, knownSampleKeys);
       publish();
     }
 
@@ -134,7 +195,7 @@ export function useWebSocket(machine = 'Motor MK7', { enabled = true } = {}) {
       usingDemo = true;
       const now = Date.now();
       demoHistory = Array.from({ length: HISTORY_LIMIT }, (_, i) => simulate(now - (HISTORY_LIMIT - i - 1) * 1000));
-      recordAlerts(demoHistory, demoHistory);
+      allAlerts = recordAlerts(demoHistory, demoHistory, allAlerts, knownSampleKeys);
       publish();
       demoTimer = setInterval(() => recordDemo(simulate()), 1000);
     }
@@ -170,7 +231,7 @@ export function useWebSocket(machine = 'Motor MK7', { enabled = true } = {}) {
         try { message = JSON.parse(data); } catch { return; }
         const type = message?.type;
         const samples = type === 'history' && Array.isArray(message.data)
-          ? message.data.map(normalizeSample).filter(Boolean).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+          ? message.data.map(normalizeSample).filter(Boolean)
           : type === 'sensor' ? [normalizeSample(message.data)].filter(Boolean) : [];
         if (!samples.length && type !== 'status' && type !== 'history') return;
         if (typeof message.availability?.liveMode === 'boolean') availability = message.availability;
@@ -181,7 +242,7 @@ export function useWebSocket(machine = 'Motor MK7', { enabled = true } = {}) {
         connected = true;
         if (samples.length) {
           const merged = mergeSamples(serverHistory, samples);
-          recordAlerts(samples, merged);
+          allAlerts = recordAlerts(samples, merged, allAlerts, knownSampleKeys);
           serverHistory = merged;
         }
         publish();

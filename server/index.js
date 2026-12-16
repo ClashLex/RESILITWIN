@@ -6,7 +6,7 @@ import dotenv from 'dotenv';
 import { WebSocketServer } from 'ws';
 import { fileURLToPath } from 'node:url';
 import { MACHINES as machineConfigs, HISTORY_LIMIT, clamp, createSimulation, vibrationStatus } from '../shared/simulation.mjs';
-import { getMachineHistory, openHistory, telemetryAvailability } from './history.js';
+import { getMachineHistory, insertHistorySample, openHistory, telemetryAvailability } from './history.js';
 
 dotenv.config({ path: new URL('.env', import.meta.url), quiet: true });
 
@@ -90,12 +90,7 @@ if (saveHistory) setInterval(saveHistory, 5000).unref();
 function pushAndBroadcast(machine, data) {
   const state = machineStates.get(machine);
   if (!state) return;
-  const timestamp = Date.parse(data.timestamp);
-  const existing = state.history.findIndex(sample => sample.timestamp === data.timestamp);
-  if (existing >= 0) state.history.splice(existing, 1);
-  const index = state.history.findIndex(sample => Date.parse(sample.timestamp) > timestamp);
-  state.history.splice(index < 0 ? state.history.length : index, 0, data);
-  if (state.history.length > HISTORY_LIMIT) state.history.shift();
+  insertHistorySample(state.history, data, HISTORY_LIMIT);
   const msg = JSON.stringify({ type: 'sensor', data, availability: machineAvailability(machine) });
   wss.clients.forEach(c => {
     if (c.readyState === 1 && c.machine === machine) {
