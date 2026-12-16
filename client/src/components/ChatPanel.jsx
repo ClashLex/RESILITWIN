@@ -434,7 +434,7 @@ export default function ChatPanel({ isOpen, onClose, snapshot, latest, aiAlerts 
       const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: prompt, systemSnapshot: snapshot }),
+        body: JSON.stringify({ message: prompt, machine }),
         signal: controller.signal,
       });
       if (response.status === 401) {
