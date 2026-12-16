@@ -7,12 +7,14 @@ import { WebSocketServer } from 'ws';
 import { fileURLToPath } from 'node:url';
 import { MACHINES as machineConfigs, HISTORY_LIMIT, clamp, createSimulation, vibrationStatus } from '../shared/simulation.mjs';
 import { getMachineHistory, insertHistorySample, openHistory, telemetryAvailability } from './history.js';
+import { createOriginGuard } from './security.js';
 
 dotenv.config({ path: new URL('.env', import.meta.url), quiet: true });
 
 const app = express();
 const permittedOrigins = process.env.CLIENT_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean);
 app.use(cors(permittedOrigins?.length ? { origin: permittedOrigins } : {}));
+app.use('/api', createOriginGuard(permittedOrigins));
 app.use(express.json());
 
 /* ── OpenRouter client ─────────────────────────────────── */
@@ -160,16 +162,18 @@ app.post('/api/mode', requireApiToken, (req, res) => {
 });
 
 app.post('/api/trigger-anomaly', requireApiToken, (req, res) => {
-  const machine = req.body?.machine || req.query.machine || activeMachine;
-  if (liveMode) return res.status(409).json({ error: 'Anomaly injection requires simulation mode.' });
-  const state = machineStates.get(machine);
-  if (state) {
-    state.anomalyPending = true;
-    console.log(`Anomaly triggered — vibration spiked for ${machine}`);
-    res.json({ ok: true, message: `Anomaly triggered for ${machine}` });
-  } else {
-    res.status(400).json({ error: `Invalid machine: ${machine}` });
+  if (!req.is('application/json')) {
+    return res.status(415).json({ error: 'Content-Type must be application/json' });
   }
+  const machine = req.body?.machine;
+  const state = typeof machine === 'string' ? machineStates.get(machine) : undefined;
+  if (!state) {
+    return res.status(400).json({ error: `Invalid machine: ${machine}` });
+  }
+  if (liveMode) return res.status(409).json({ error: 'Anomaly injection requires simulation mode.' });
+  state.anomalyPending = true;
+  console.log(`Anomaly triggered — vibration spiked for ${machine}`);
+  res.json({ ok: true, message: `Anomaly triggered for ${machine}` });
 });
 
 /* ── OpenRouter chat (SSE streaming) ───────────────────── */
@@ -391,4 +395,8 @@ setInterval(() => {
 }, 1000);
 
 const PORT = process.env.PORT || 3001;
-server.listen(PORT, () => console.log(`Server → http://localhost:${PORT}`));
+server.listen(PORT, () => {
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : PORT;
+  console.log(`Server → http://localhost:${port}`);
+});

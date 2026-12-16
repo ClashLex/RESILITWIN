@@ -11,6 +11,15 @@ const MAX_DRAWING_PIXELS = 2_000_000;
 const SHAFT_SPEED = { NORMAL: 1.25, WARNING: 1, CRITICAL: 0.7 };
 const BEACON = { NORMAL: '#a8a8a8', WARNING: '#d0d0d0', CRITICAL: '#f5f5f5' };
 
+export function vibrationOffset({ elapsed, vibration, animate, stale }) {
+  const amplitude = animate && !stale ? THREE.MathUtils.clamp((vibration - 2.5) / 7.5, 0, 1) * 0.012 : 0;
+  return amplitude ? Math.sin(elapsed * 22) * amplitude : 0;
+}
+
+export function shouldUpdateShadow(previousOffset, nextOffset) {
+  return previousOffset !== nextOffset;
+}
+
 function studioEnvironment(renderer) {
   const room = new RoomEnvironment();
   const generator = new THREE.PMREMGenerator(renderer);
@@ -153,9 +162,13 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
         rotor.rotation.x = (rotor.rotation.x + SHAFT_SPEED[settings.status] * delta) % (2 * Math.PI);
       }
       // Illustrative response to the current sample only; no measured displacement or shaft speed.
-      const vibration = animate && !settings.stale ? THREE.MathUtils.clamp((settings.vibration - 2.5) / 7.5, 0, 1) * 0.012 : 0;
-      const offset = Math.sin(elapsed * 22) * vibration;
-      if ((animate && delta > 0) || root.position.x !== offset) key.shadow.needsUpdate = true;
+      const offset = vibrationOffset({
+        elapsed,
+        vibration: settings.vibration,
+        animate,
+        stale: settings.stale,
+      });
+      if (shouldUpdateShadow(root.position.x, offset)) key.shadow.needsUpdate = true;
       root.position.x = offset;
       const orbit = settings.autoOrbit && !pointers.size && performance.now() >= orbitResumeAt;
       if (orbit) {
