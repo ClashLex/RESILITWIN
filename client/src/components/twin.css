@@ -416,7 +416,7 @@
 
 .rt3d-hud-main {
   display: grid;
-  grid-template-columns: minmax(168px, 34%) minmax(0, 1fr);
+  grid-template-columns: minmax(168px, 28%) auto minmax(0, 1fr);
   align-items: end;
   gap: 10px;
 }
@@ -431,6 +431,17 @@
 
 .rt3d-zoom-control .instrument-slider-limits { display: none; }
 
+.rt3d-orbit-control {
+  display: grid;
+  grid-template-columns: repeat(4, 44px);
+  gap: 4px;
+  min-width: 0;
+}
+
+.rt3d-orbit-icon-left { transform: rotate(180deg); }
+.rt3d-orbit-icon-up { transform: rotate(-90deg); }
+.rt3d-orbit-icon-down { transform: rotate(90deg); }
+
 .rt3d-toolbar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
@@ -438,7 +449,8 @@
 }
 
 .rt3d-tool,
-.rt3d-zoom-step {
+.rt3d-zoom-step,
+.rt3d-orbit-step {
   display: flex;
   align-items: center;
   min-width: 44px;
@@ -461,10 +473,12 @@
 }
 
 .rt3d-tool:hover:not(:disabled),
-.rt3d-zoom-step:hover:not(:disabled, [aria-disabled="true"]) { background: var(--rt-raised); }
+.rt3d-zoom-step:hover:not(:disabled, [aria-disabled="true"]),
+.rt3d-orbit-step:hover:not(:disabled) { background: var(--rt-raised); }
 .rt3d-tool:disabled,
 .rt3d-zoom-step:disabled,
-.rt3d-zoom-step[aria-disabled="true"] {
+.rt3d-zoom-step[aria-disabled="true"],
+.rt3d-orbit-step:disabled {
   opacity: 1;
   border-color: var(--rt-line);
   color: var(--rt-muted);
@@ -479,7 +493,8 @@
   background: color-mix(in srgb, var(--rt-accent) 87%, var(--rt-accent-ink));
 }
 .rt3d-tool:focus-visible,
-.rt3d-zoom-step:focus-visible {
+.rt3d-zoom-step:focus-visible,
+.rt3d-orbit-step:focus-visible {
   outline: 2px solid var(--rt-accent);
   outline-offset: 1px;
 }
@@ -523,8 +538,14 @@
 .rt3d-embedded .rt3d-stage { position: relative; }
 .rt3d-embedded .rt3d-vignette { display: none; }
 .rt3d-embedded .rt3d-bottombar { position: relative; }
+@container twin-stage (max-width: 760px) {
+  .rt3d-hud-main { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .rt3d-toolbar { grid-column: 1 / -1; }
+}
 @container twin-stage (max-width: 600px) {
   .rt3d-hud-main { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .rt3d-orbit-control { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+  .rt3d-toolbar { grid-column: auto; }
   .rt3d-tool { font-size: 10px; }
 }
 /* Legend keys repeat the lamp shapes: filled dot, hollow ring, diamond. */
@@ -667,7 +688,7 @@
   .rt3d-condition-caption { display: none; }
   .rt3d-readouts {
     top: auto;
-    bottom: 182px;
+    bottom: 232px;
     left: 12px;
     right: 12px;
     width: auto;
@@ -681,6 +702,8 @@
   .rt3d-meter-ticks { display: none; }
   .rt3d-bottombar { padding: 7px 8px; }
   .rt3d-hud-main { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .rt3d-orbit-control { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+  .rt3d-toolbar { grid-column: auto; }
   .rt3d-tool { font-size: 10px; }
   .rt3d-legend { display: none; }
   .rt3d-fallback { padding: 10px; }
