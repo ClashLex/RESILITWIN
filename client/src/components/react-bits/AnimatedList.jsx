@@ -16,14 +16,14 @@ const THEMES = {
     '--al-frame': 'transparent', '--al-frame-edge': 'transparent', '--al-frame-highlight': 'transparent',
     '--al-tile': 'transparent', '--al-tile-edge': 'transparent', '--al-tile-highlight': 'transparent',
     '--al-well': 'color-mix(in srgb, currentColor 12%, transparent)', '--al-ink': 'var(--text)',
-    '--al-muted': 'var(--muted)', '--al-thumb': 'var(--line)', '--al-ring': 'var(--accent)',
+    '--al-muted': 'var(--muted)', '--al-thumb': 'var(--line)', '--al-ring': 'var(--focus-ring-outer, var(--accent))',
     '--al-ring-fill': 'color-mix(in srgb, var(--accent) 8%, transparent)', '--al-active': 'none', '--al-press': 'none'
   },
   light: {
     '--al-frame': 'transparent', '--al-frame-edge': 'transparent', '--al-frame-highlight': 'transparent',
     '--al-tile': 'transparent', '--al-tile-edge': 'transparent', '--al-tile-highlight': 'transparent',
     '--al-well': 'color-mix(in srgb, currentColor 12%, transparent)', '--al-ink': 'var(--text)',
-    '--al-muted': 'var(--muted)', '--al-thumb': 'var(--line)', '--al-ring': 'var(--accent)',
+    '--al-muted': 'var(--muted)', '--al-thumb': 'var(--line)', '--al-ring': 'var(--focus-ring-outer, var(--accent))',
     '--al-ring-fill': 'color-mix(in srgb, var(--accent) 8%, transparent)', '--al-active': 'none', '--al-press': 'none'
   }
 };
@@ -112,6 +112,12 @@ export default function AnimatedList({
     else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTo({ top: bottom - viewport.clientHeight + 4, behavior: 'auto' });
   }, [active]);
 
+  const handleViewportFocus = () => {
+    if (activeRef.current < 0 && items.length > 0 && items[0]?.id !== undefined) {
+      setActiveId(items[0].id);
+    }
+  };
+
   const choose = (item, index) => {
     setActiveId(item.id);
     viewportRef.current?.focus({ preventScroll: true });
@@ -122,20 +128,23 @@ export default function AnimatedList({
     <div ref={rootRef} className={`animated-list${frame ? ' animated-list--framed' : ''} ${className}`.trim()}
       data-animated={animation !== 'none' ? '' : undefined}
       style={{ ...(THEMES[theme] ?? THEMES.dark), '--al-radius': `${radius}px`, '--al-gap': `${gap}px`,
-        '--al-width': size(width), '--al-accent': accentColor || 'var(--al-ink)', ...style }}>
+        '--al-width': size(width), '--al-accent': accentColor || 'var(--focus-ring-outer, var(--al-ink))', ...style }}>
       <div ref={viewportRef} className={`animated-list__viewport${displayScrollbar ? '' : ' animated-list__viewport--bare'}`}
         role="listbox" tabIndex={0} aria-label="Recent vibration events"
         aria-activedescendant={active >= 0 ? `${baseId}-${active}` : undefined}
+        onFocus={handleViewportFocus}
         style={{ maxHeight: size(maxHeight) }}>
         <div ref={trackRef} className="animated-list__track">
           {items.map((item, index) => {
             const entry = item !== null && typeof item === 'object' ? item : { title: item };
             const isSelected = index === selected;
+            const isActive = index === active;
             return (
               <div key={entry.id ?? index} ref={element => { itemRefs.current[index] = element; }}
                 id={`${baseId}-${index}`} className={`animated-list__item ${itemClassName}`.trim()}
                 role="option" aria-selected={isSelected} aria-label={entry.ariaLabel}
                 data-index={index} data-selected={isSelected ? '' : undefined}
+                data-active={isActive ? '' : undefined}
                 onClick={() => choose(item, index)}>
                 {renderItem ? renderItem(item, index, isSelected) : (
                   <><span className="animated-list__text"><span className="animated-list__title">{entry.title}</span>

@@ -1,22 +1,36 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { VIBRATION_LIMITS } from '../../../shared/simulation.mjs';
+import { getTimestampMs } from '../hooks/useWebSocket.js';
 import SignalPlot from './SignalPlot.jsx';
 import { sourceLabel } from '../utils/telemetry.js';
 
-function recordingWindow(history) {
-  const samples = history
-    .filter(sample => Number.isFinite(Date.parse(sample.timestamp)) && Number.isFinite(sample.vibration))
-    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+const EMPTY_HISTORY = [];
+
+export function recordingWindow(history) {
+  const samples = [];
+  let ordered = true;
+  let prevTimestamp = -Infinity;
+
+  for (let i = 0; i < history.length; i++) {
+    const sample = history[i];
+    const timestamp = getTimestampMs(sample);
+    if (!Number.isFinite(timestamp) || !Number.isFinite(sample.vibration)) continue;
+    if (timestamp < prevTimestamp) ordered = false;
+    prevTimestamp = timestamp;
+    samples.push(sample);
+  }
+
+  if (!ordered) samples.sort((a, b) => getTimestampMs(a) - getTimestampMs(b));
   if (!samples.length) return { samples, start: null, end: null };
   return {
     samples,
-    start: new Date(samples[0].timestamp).toISOString(),
-    end: new Date(samples.at(-1).timestamp).toISOString(),
+    start: new Date(getTimestampMs(samples[0])).toISOString(),
+    end: new Date(getTimestampMs(samples[samples.length - 1])).toISOString(),
   };
 }
 
-export default function TrendChart({ history = [], stale = false, source, pinnedTime, onPinChange }) {
-  const window = recordingWindow(history);
+export default function TrendChart({ history = EMPTY_HISTORY, stale = false, source, pinnedTime, onPinChange }) {
+  const window = useMemo(() => recordingWindow(history), [history]);
   const sources = [...new Set(window.samples.map(sample => sample.dataSource).filter(Boolean))];
   if (!sources.length && source) sources.push(source);
   const sourceText = sources.map(sourceLabel).join(' · ') || 'Unknown source';

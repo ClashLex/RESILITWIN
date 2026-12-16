@@ -6,13 +6,11 @@ const REPORT_MESSAGE = 'Summarize the critical vibration event, its data source,
 const COOLDOWN_MS = 30_000;
 const ALERT_LIMIT = 30;
 
-export default function useCriticalReports({ machine, snapshot, connected, stale, latest, enabled = true }) {
+export default function useCriticalReports({ machine, connected, stale, latest, enabled = true }) {
   const [aiAlerts, setAiAlerts] = useState([]);
   const lastCritical = useRef(new Map());
   const inFlight = useRef(new Map());
-  const snapshotRef = useRef(snapshot);
   const currentRef = useRef({});
-  snapshotRef.current = snapshot;
   currentRef.current = { machine, connected, stale, latest, enabled };
 
   const source = latest?.dataSource;
@@ -49,7 +47,7 @@ export default function useCriticalReports({ machine, snapshot, connected, stale
         lastCritical.current.set(key, now);
         const response = await postJson('/api/chat', {
           message: REPORT_MESSAGE,
-          systemSnapshot: snapshotRef.current,
+          machine,
         }, { signal: controller.signal });
         if (!response.ok) return;
         let report = '';

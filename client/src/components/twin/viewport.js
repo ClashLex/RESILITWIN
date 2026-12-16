@@ -4,7 +4,11 @@ import { createModelContext } from './modelContext.js';
 import { createViewportLoop } from './renderLoop.js';
 
 export const DEFAULT_ZOOM = 42;
-const DEFAULT_PHI = 1.13;
+export const DEFAULT_PHI = 1.13;
+export const MIN_PHI = 0.28;
+export const MAX_PHI = 1.52;
+export const ORBIT_STEP = 0.16;
+export const ZOOM_KEY_STEP = 6;
 const ORBIT_RESUME_MS = 1200;
 const ORBIT_SPEED = 0.24;
 const MAX_DRAWING_PIXELS = 2_000_000;
@@ -144,6 +148,41 @@ export function createLabelUpdater({ root, camera, labels, occluders = [] }) {
   }
 
   return { update, invalidateSizes };
+}
+
+export function createCameraInput({ getState, setState, setZoom, interact }) {
+  function stepOrbit(deltaTheta = 0, deltaPhi = 0) {
+    const { theta, phi } = getState();
+    setState({
+      theta: theta + deltaTheta,
+      phi: THREE.MathUtils.clamp(phi + deltaPhi, MIN_PHI, MAX_PHI),
+    });
+    interact();
+  }
+
+  function handleKey(keyName) {
+    switch (keyName) {
+      case 'ArrowLeft': stepOrbit(ORBIT_STEP, 0); return true;
+      case 'ArrowRight': stepOrbit(-ORBIT_STEP, 0); return true;
+      case 'ArrowUp': stepOrbit(0, -ORBIT_STEP); return true;
+      case 'ArrowDown': stepOrbit(0, ORBIT_STEP); return true;
+      case '+':
+      case '=': setZoom(getState().zoom + ZOOM_KEY_STEP); return true;
+      case '-': setZoom(getState().zoom - ZOOM_KEY_STEP); return true;
+      default: return false;
+    }
+  }
+
+  return { stepOrbit, handleKey };
+}
+
+export function vibrationOffset({ elapsed, vibration, animate, stale }) {
+  const amplitude = animate && !stale ? THREE.MathUtils.clamp((vibration - 2.5) / 7.5, 0, 1) * 0.012 : 0;
+  return amplitude ? Math.sin(elapsed * 22) * amplitude : 0;
+}
+
+export function shouldUpdateShadow(previousOffset, nextOffset) {
+  return previousOffset !== nextOffset;
 }
 
 function studioEnvironment(renderer) {
@@ -286,9 +325,13 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
         rotor.rotation.x = (rotor.rotation.x + SHAFT_SPEED[settings.status] * delta) % (2 * Math.PI);
       }
       // Illustrative response to the current sample only; no measured displacement or shaft speed.
-      const vibration = animate && !settings.stale ? THREE.MathUtils.clamp((settings.vibration - 2.5) / 7.5, 0, 1) * 0.012 : 0;
-      const offset = Math.sin(elapsed * 22) * vibration;
-      if ((animate && delta > 0) || root.position.x !== offset) key.shadow.needsUpdate = true;
+      const offset = vibrationOffset({
+        elapsed,
+        vibration: settings.vibration,
+        animate,
+        stale: settings.stale,
+      });
+      if (shouldUpdateShadow(root.position.x, offset)) key.shadow.needsUpdate = true;
       root.position.x = offset;
       const orbit = settings.autoOrbit && !pointers.size && performance.now() >= orbitResumeAt;
       if (orbit) {
@@ -446,7 +489,7 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
       const next = { x: event.clientX, y: event.clientY };
       if (pointers.size === 1) {
         theta -= (next.x - previous.x) * 0.006;
-        phi = THREE.MathUtils.clamp(phi + (next.y - previous.y) * 0.006, 0.28, 1.52);
+        phi = THREE.MathUtils.clamp(phi + (next.y - previous.y) * 0.006, MIN_PHI, MAX_PHI);
         interact();
       } else {
         const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)[1];
@@ -509,28 +552,24 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
       loop.invalidate();
     });
 
+    const { stepOrbit, handleKey } = createCameraInput({
+      getState: () => ({ theta, phi, zoom }),
+      setState: next => {
+        theta = next.theta;
+        phi = next.phi;
+      },
+      setZoom,
+      interact,
+    });
+
     update(initial);
     canvas.setAttribute('aria-hidden', 'true');
     labelLayer.className = 'rt3d-labels';
     labelLayer.setAttribute('aria-hidden', 'true');
     container.append(canvas, labelLayer);
     return {
-      dispose, update, setZoom, interact,
+      dispose, update, setZoom, interact, stepOrbit, handleKey,
       reset: () => focusOn(null),
-      handleKey(keyName) {
-        switch (keyName) {
-          case 'ArrowLeft': theta += 0.16; break;
-          case 'ArrowRight': theta -= 0.16; break;
-          case 'ArrowUp': phi = Math.max(0.28, phi - 0.16); break;
-          case 'ArrowDown': phi = Math.min(1.52, phi + 0.16); break;
-          case '+':
-          case '=': setZoom(zoom + 6); return true;
-          case '-': setZoom(zoom - 6); return true;
-          default: return false;
-        }
-        interact();
-        return true;
-      },
     };
   } catch (error) {
     dispose();

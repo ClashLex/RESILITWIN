@@ -22,7 +22,8 @@ const THEMES = {
     '--pn-pill-ink': '#111111',
     '--pn-pill-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 6px 16px -6px rgba(0, 0, 0, 0.6)',
     '--pn-dot': '#f5f5f5',
-    '--pn-ring': 'rgba(245, 245, 245, 0.55)',
+    '--pn-ring': 'var(--focus-ring-outer, #eeeeee)',
+    '--pn-ring-inner': 'var(--focus-ring-inner, #080808)',
     '--pn-row-hover': 'rgba(255, 255, 255, 0.06)',
     '--pn-tile': 'linear-gradient(180deg, #262626 0%, #1a1a1a 100%)',
     '--pn-tile-rim':
@@ -40,7 +41,8 @@ const THEMES = {
     '--pn-pill-ink': '#ffffff',
     '--pn-pill-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 6px 14px -6px rgba(17, 17, 17, 0.45)',
     '--pn-dot': '#111111',
-    '--pn-ring': 'rgba(17, 17, 17, 0.45)',
+    '--pn-ring': 'var(--focus-ring-outer, #202020)',
+    '--pn-ring-inner': 'var(--focus-ring-inner, #ffffff)',
     '--pn-row-hover': 'rgba(17, 17, 17, 0.05)',
     '--pn-tile': 'linear-gradient(180deg, #ffffff 0%, #f2f2f2 100%)',
     '--pn-tile-rim':
@@ -453,23 +455,20 @@ const PillNav = ({
         wake();
       },
       leave: () => {
-        if (state.focus) return;
         state.hover = -1;
         sync();
         wake();
       },
-      focus: (index, event) => {
+      focus: (_index, event) => {
         const target = event?.target;
         const visible = target instanceof Element && target.matches(':focus-visible');
         state.focus = visible;
-        state.hover = visible ? index : state.hover;
         sync();
         wake();
       },
       blur: () => {
         if (!state.focus) return;
         state.focus = false;
-        state.hover = -1;
         sync();
         wake();
       },
