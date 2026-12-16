@@ -10,7 +10,7 @@ import { CurvePath, LineCurve3, QuadraticBezierCurve3, TubeGeometry, Vector3 } f
 export function buildCompressor(ctx) {
   const {
     root, rotor, add, repeat, box, roundBox, cylinder, torus,
-    mat, paletteMat, boltCircle, markPart, makeBeacon,
+    mat, paletteMat, boltCircle, addOccluder, markPart, makeBeacon,
   } = ctx;
 
   /* Crankshaft axis (root coords). The rotor is placed on this axis
@@ -280,6 +280,14 @@ export function buildCompressor(ctx) {
 
   /* ── Single exterior condition beacon on its deck post ── */
   makeBeacon(root, 1.38, 0.28, 0.57, 0, 0.35, 1);
+
+  /* ── Analytical Box3 occluders for label visibility checks (root-local) ── */
+  addOccluder(0.3, -1.37, 0, 4.32, 0.26, 2.08);          /* mounting skid */
+  addOccluder(0.18, -0.58, 0, 2.74, 1.28, 1.58);         /* crankcase */
+  addOccluder(HEAD1_X, 0.84, 0, 1.12, 1.48, 1.02);       /* LP cylinder head 1 */
+  addOccluder(HEAD2_X, 0.76, 0, 0.86, 1.32, 0.82);       /* HP cylinder head 2 */
+  addOccluder(0.135, 0.62, 0.95, 1.62, 0.86, 0.34);      /* intercooler bank */
+  addOccluder(FLYWHEEL_X, CRANK_Y, 0, 0.24, 1.56, 1.56); /* flywheel */
 
   /* ── Inspection registrations (exactly these six) ── */
   markPart('head-1', [-0.59, 1.55, 0.6], [-0.2, 0.55, 0.81]);
