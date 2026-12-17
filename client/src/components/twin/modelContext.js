@@ -11,6 +11,7 @@ export function createModelContext({ root, rotor, dark = true, initialColor = '#
   const statusMats = [];
   const anchors = [];
   const anchorIds = new Set();
+  const occluders = [];
   // Cache geometry within this model instance so scene teardown can dispose
   // every resource without leaving disposed geometry in a module cache.
   const geometryCache = new Map();
@@ -70,6 +71,17 @@ export function createModelContext({ root, rotor, dark = true, initialColor = '#
       }
     });
   };
+  const addOccluder = (cx, cy, cz, w, h, d) => {
+    const halfW = w / 2;
+    const halfH = h / 2;
+    const halfD = d / 2;
+    const occluder = new THREE.Box3(
+      new THREE.Vector3(cx - halfW, cy - halfH, cz - halfD),
+      new THREE.Vector3(cx + halfW, cy + halfH, cz + halfD),
+    );
+    occluders.push(occluder);
+    return occluder;
+  };
   const markPart = (id, position, normal) => {
     if (anchorIds.has(id)) throw new Error(`Duplicate model inspection point: ${id}`);
     anchorIds.add(id);
@@ -98,7 +110,7 @@ export function createModelContext({ root, rotor, dark = true, initialColor = '#
 
   const ctx = {
     root, rotor, add, repeat, box, roundBox, cylinder, torus, mat, paletteMat,
-    boltCircle, markPart, makeBeacon, anchors, wireMats, paletteMats,
+    boltCircle, addOccluder, markPart, makeBeacon, anchors, occluders, wireMats, paletteMats,
     statusMats, beaconPosition: new THREE.Vector3(),
   };
   return ctx;

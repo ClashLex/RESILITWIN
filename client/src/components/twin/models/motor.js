@@ -11,7 +11,7 @@ import * as THREE from 'three';
 export function buildMotor(ctx) {
   const {
     root, rotor, add, repeat, box, roundBox, cylinder, torus,
-    mat, paletteMat, boltCircle, markPart, makeBeacon,
+    mat, paletteMat, boltCircle, addOccluder, markPart, makeBeacon,
   } = ctx;
 
   /* The rotor spins about its local X axis, so its origin must sit
@@ -268,6 +268,14 @@ export function buildMotor(ctx) {
     add(root, anchorWasherGeo, boltMat, x, -1.325, z, false);
     add(root, anchorBoltGeo, boltMat, x, -1.265, z, false);
   });
+
+  /* Analytical Box3 occluders for label visibility checks (root-local). */
+  addOccluder(0, 0, 0, 2.9, 1.84, 1.84);       /* stator barrel */
+  addOccluder(1.68, 0, 0, 0.42, 1.4, 1.4);     /* drive-end shield */
+  addOccluder(-1.95, 0, 0, 0.96, 1.84, 1.84);  /* fan cowl */
+  addOccluder(0.42, 1.54, 0, 1.08, 0.78, 0.8); /* terminal box and plinth */
+  addOccluder(0, -1.12, 0, 2.6, 0.48, 1.48);   /* foot webs and rails */
+  addOccluder(0, -1.42, 0, 4.32, 0.16, 1.84);  /* baseplate */
 
   /* Register inspection anchors — exactly these six parts. */
   markPart('stator', [-0.85, 1.01, 0.85], [0, 0.766, 0.643]);

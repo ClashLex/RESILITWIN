@@ -14,6 +14,141 @@ const ORBIT_SPEED = 0.24;
 const MAX_DRAWING_PIXELS = 2_000_000;
 const SHAFT_SPEED = { NORMAL: 1.25, WARNING: 1, CRITICAL: 0.7 };
 const BEACON = { NORMAL: '#a8a8a8', WARNING: '#d0d0d0', CRITICAL: '#f5f5f5' };
+const OCCLUSION_CLEARANCE = 0.16;
+
+export function createLabelUpdater({ root, camera, labels, occluders = [] }) {
+  const world = new THREE.Vector3();
+  const projected = new THREE.Vector3();
+  const toCamera = new THREE.Vector3();
+  const ray = new THREE.Ray();
+  const hit = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  const entries = labels.map(entry => ({
+    ...entry,
+    sizes: { normal: null, selected: null },
+    hidden: Boolean(entry.element.hidden),
+    selected: false,
+  }));
+
+  function invalidateSizes() {
+    for (const entry of entries) {
+      entry.sizes.normal = null;
+      entry.sizes.selected = null;
+    }
+  }
+
+  function isOccluded(distance, useOccluders) {
+    const maxDistance = Math.max(0, distance - OCCLUSION_CLEARANCE);
+    if (useOccluders) {
+      ray.origin.copy(camera.position).sub(root.position);
+      ray.direction.copy(toCamera).divideScalar(distance).negate();
+      const maxDistanceSq = maxDistance * maxDistance;
+      for (let i = 0; i < occluders.length; i += 1) {
+        if (ray.intersectBox(occluders[i], hit) && hit.distanceToSquared(ray.origin) <= maxDistanceSq) {
+          return true;
+        }
+      }
+      return false;
+    }
+    raycaster.set(camera.position, toCamera.divideScalar(distance).negate());
+    raycaster.far = maxDistance;
+    return raycaster.intersectObject(root, true).length > 0;
+  }
+
+  function update({ width, height, callouts, focusId }) {
+    const useOccluders = occluders.length > 0;
+    if (!useOccluders) root.updateMatrixWorld(true);
+
+    // Phase 1: Pure math — projection, frustum bounds, facing, and occlusion.
+    const candidates = [];
+    for (const entry of entries) {
+      const { id, position, normal } = entry;
+      const selected = id === focusId;
+      if (!callouts || (focusId && !selected) || !position) continue;
+      world.copy(position).add(root.position);
+      projected.copy(world).project(camera);
+      if (Math.abs(projected.z) >= 1 || Math.abs(projected.x) > 0.96 || Math.abs(projected.y) > 0.9) continue;
+
+      if (!selected) {
+        toCamera.copy(camera.position).sub(world);
+        if (normal.dot(toCamera) <= 0) continue;
+        const distance = toCamera.length();
+        if (isOccluded(distance, useOccluders)) continue;
+      }
+
+      const x = (projected.x * 0.5 + 0.5) * width;
+      const y = (0.5 - projected.y * 0.5) * height;
+      const sizeKey = selected ? 'selected' : 'normal';
+      candidates.push({ entry, selected, sizeKey, x, y, size: entry.sizes[sizeKey] });
+    }
+
+    // Phase 2: Batch unmeasured label reads (write all hidden=false first, then read all sizes).
+    const unmeasured = candidates.filter(candidate => !candidate.size);
+    if (unmeasured.length > 0) {
+      for (const candidate of unmeasured) {
+        const { entry, selected } = candidate;
+        if (entry.selected !== selected) {
+          entry.element.toggleAttribute('data-selected', selected);
+          entry.selected = selected;
+        }
+        if (entry.hidden) {
+          entry.element.hidden = false;
+          entry.hidden = false;
+        }
+      }
+      for (const candidate of unmeasured) {
+        const { entry, sizeKey } = candidate;
+        const measuredWidth = entry.element.offsetWidth;
+        const measuredHeight = entry.element.offsetHeight;
+        const measured = { width: measuredWidth, height: measuredHeight };
+        candidate.size = measured;
+        if (measuredWidth > 0 && measuredHeight > 0) {
+          entry.sizes[sizeKey] = measured;
+        }
+      }
+    }
+
+    // Phase 3: Pure math — overlap rejection and transform computation.
+    const occupied = [];
+    const placements = new Map();
+    for (const candidate of candidates) {
+      const { entry, x, y, size } = candidate;
+      const halfWidth = size.width / 2;
+      const left = THREE.MathUtils.clamp(x, halfWidth + 4, width - halfWidth - 4);
+      const top = y - size.height - 14;
+      const box = { left: left - halfWidth, right: left + halfWidth, top, bottom: y + 4 };
+      if (top < 4 || occupied.some(other => box.left < other.right && box.right > other.left
+        && box.top < other.bottom && box.bottom > other.top)) {
+        continue;
+      }
+      occupied.push(box);
+      placements.set(entry, { left, top, anchor: halfWidth + x - left });
+    }
+
+    // Phase 4: Batched DOM writes.
+    for (const entry of entries) {
+      const selected = entry.id === focusId;
+      if (entry.selected !== selected) {
+        entry.element.toggleAttribute('data-selected', selected);
+        entry.selected = selected;
+      }
+      const placement = placements.get(entry);
+      if (placement) {
+        if (entry.hidden) {
+          entry.element.hidden = false;
+          entry.hidden = false;
+        }
+        entry.element.style.setProperty('--label-anchor', `${placement.anchor}px`);
+        entry.element.style.transform = `translate3d(${placement.left}px, ${placement.top}px, 0) translateX(-50%)`;
+      } else if (!entry.hidden) {
+        entry.element.hidden = true;
+        entry.hidden = true;
+      }
+    }
+  }
+
+  return { update, invalidateSizes };
+}
 
 export function createCameraInput({ getState, setState, setZoom, interact }) {
   function stepOrbit(deltaTheta = 0, deltaPhi = 0) {
@@ -151,9 +286,6 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
     const viewRight = new THREE.Vector3();
     const viewUp = new THREE.Vector3();
     const target = center.clone();
-    const world = new THREE.Vector3();
-    const projected = new THREE.Vector3();
-    const raycaster = new THREE.Raycaster();
     const labels = meta.parts.map(({ id, label }) => {
       const element = document.createElement('span');
       element.className = 'rt3d-label';
@@ -162,6 +294,7 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
       labelLayer.append(element);
       return { ...model.anchors.find(anchor => anchor.id === id), id, element };
     });
+    const labelUpdater = createLabelUpdater({ root, camera, labels, occluders: model.occluders });
     let width = 0;
     let height = 0;
     let zoom = DEFAULT_ZOOM;
@@ -245,43 +378,12 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
     }
 
     function updateLabels() {
-      root.updateMatrixWorld(true);
-      const occupied = [];
-      for (const entry of labels) {
-        const { id, element, position, normal } = entry;
-        const selected = id === focus?.id;
-        element.toggleAttribute('data-selected', selected);
-        element.hidden = true;
-        if (!settings.callouts || (focus && !selected) || !position) continue;
-        world.copy(position).add(root.position);
-        projected.copy(world).project(camera);
-        if (Math.abs(projected.z) >= 1 || Math.abs(projected.x) > 0.96 || Math.abs(projected.y) > 0.9) continue;
-
-        if (!selected) {
-          const toCamera = direction.copy(camera.position).sub(world);
-          if (normal.dot(toCamera) <= 0) continue;
-          const distance = toCamera.length();
-          raycaster.set(camera.position, toCamera.normalize().negate());
-          raycaster.far = Math.max(0, distance - 0.16);
-          if (raycaster.intersectObject(root, true).length) continue;
-        }
-
-        const x = (projected.x * 0.5 + 0.5) * width;
-        const y = (0.5 - projected.y * 0.5) * height;
-        element.hidden = false;
-        const halfWidth = element.offsetWidth / 2;
-        const left = THREE.MathUtils.clamp(x, halfWidth + 4, width - halfWidth - 4);
-        const top = y - element.offsetHeight - 14;
-        const box = { left: left - halfWidth, right: left + halfWidth, top, bottom: y + 4 };
-        if (top < 4 || occupied.some(other => box.left < other.right && box.right > other.left
-          && box.top < other.bottom && box.bottom > other.top)) {
-          element.hidden = true;
-          continue;
-        }
-        occupied.push(box);
-        element.style.setProperty('--label-anchor', `${halfWidth + x - left}px`);
-        element.style.transform = `translate3d(${left}px, ${top}px, 0) translateX(-50%)`;
-      }
+      labelUpdater.update({
+        width,
+        height,
+        callouts: settings.callouts,
+        focusId: focus?.id ?? null,
+      });
     }
 
     const loop = createViewportLoop(render);
@@ -436,11 +538,19 @@ export function createEquipmentViewport(container, meta, initial, { onZoom, onRe
       renderer.setDrawingBufferSize(width, height, pixelRatio);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      labelUpdater.invalidateSizes();
       cameraDirty = true;
       loop.invalidate();
     });
     resize.observe(container);
     cleanup.push(() => resize.disconnect());
+
+    document.fonts?.ready?.then(() => {
+      if (disposed) return;
+      labelUpdater.invalidateSizes();
+      labelsDirty = true;
+      loop.invalidate();
+    });
 
     const { stepOrbit, handleKey } = createCameraInput({
       getState: () => ({ theta, phi, zoom }),

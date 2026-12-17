@@ -38,6 +38,32 @@ for (const [machine, expectedIds] of Object.entries(contracts)) {
         assert.ok(anchorBounds.containsPoint(position), `${id} is close to the equipment`);
         assert.ok(Math.abs(normal.length() - 1) < 1e-6, `${id} has a unit outward normal`);
       }
+      assert.ok(
+        context.occluders.length >= 4 && context.occluders.length <= 6,
+        `expected 4 to 6 occluder boxes, got ${context.occluders.length}`,
+      );
+      for (const occluder of context.occluders) {
+        assert.ok(occluder instanceof THREE.Box3, 'occluder is a THREE.Box3');
+        assert.ok([...occluder.min, ...occluder.max].every(Number.isFinite), 'occluder bounds are finite');
+        const occluderSize = occluder.getSize(new THREE.Vector3());
+        assert.ok(occluderSize.x > 0 && occluderSize.y > 0 && occluderSize.z > 0, 'occluder has positive volume');
+        assert.ok(anchorBounds.containsBox(occluder), 'occluder stays within equipment bounds');
+      }
+      const ray = new THREE.Ray();
+      const hit = new THREE.Vector3();
+      const viewDistance = 6;
+      const maxHitSq = (viewDistance - 0.16) ** 2;
+      for (const { id, position, normal } of context.anchors) {
+        ray.origin.copy(position).addScaledVector(normal, viewDistance);
+        ray.direction.copy(normal).negate();
+        for (const occluder of context.occluders) {
+          const hitPoint = ray.intersectBox(occluder, hit);
+          assert.ok(
+            !hitPoint || hitPoint.distanceToSquared(ray.origin) > maxHitSq,
+            `${id} anchor must not be self-occluded along its outward normal`,
+          );
+        }
+      }
       assert.equal(context.statusMats.length, 1, 'one condition beacon represents the entire asset');
       assert.ok(bounds.clone().expandByScalar(0.45).containsPoint(context.beaconPosition));
 

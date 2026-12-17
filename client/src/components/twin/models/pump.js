@@ -131,7 +131,7 @@ function voluteSeamShape() {
 export function buildPump(ctx) {
   const {
     root, rotor, add, box, roundBox, cylinder, torus,
-    mat, paletteMat, boltCircle, markPart, makeBeacon,
+    mat, paletteMat, boltCircle, addOccluder, markPart, makeBeacon,
   } = ctx;
 
   /* Rotor spins about its local X axis. Its origin sits on the real
@@ -433,6 +433,16 @@ export function buildPump(ctx) {
      EXTERIOR CONDITION BEACON — single pod on the pedestal front
      ══════════════════════════════════════════════════════════ */
   makeBeacon(root, 0.32, -0.72, 0.246, 0, 0.08, 1);
+
+  /* ══════════════════════════════════════════════════════════
+     OCCLUDERS — tight root-local Box3 proxies for label checks
+     ══════════════════════════════════════════════════════════ */
+  addOccluder(-0.25, -1.38, 0, 4.36, 0.24, 1.38);        /* baseplate */
+  addOccluder(VOLUTE_X, -0.18, 0, 0.88, 1.62, 1.44);     /* volute casing and feet */
+  addOccluder(-2.04, AXIS_Y, 0, 1.06, 0.72, 0.72);       /* suction inlet nozzle */
+  addOccluder(VOLUTE_X, 1.06, OUTLET_Z, 0.66, 0.76, 0.66); /* discharge outlet neck */
+  addOccluder(0.22, -0.585, 0, 1.28, 1.33, 0.40);        /* bearing frame and pedestal */
+  addOccluder(GUARD_X, -0.22, -0.16, 0.88, 0.76, 0.48);  /* coupling and rear guard */
 
   /* ══════════════════════════════════════════════════════════
      PART ANCHORS — exactly the six registered components
