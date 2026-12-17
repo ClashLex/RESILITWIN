@@ -12,7 +12,7 @@ export default function AlertPanel({ alerts, latest, historyHref, onOpenHistory,
         <span className="event-icon" aria-hidden="true"><Icon name={alert.severity === 'NORMAL' ? 'check' : 'alert'} size={16} /></span>
         <span className="event-copy">
           <strong>{alert.message}</strong>
-          <span><time dateTime={alert.timestamp}>{formatTime(alert.timestamp)}</time> · {sourceLabel(alert.dataSource)} · {severity}</span>
+          <span><time dateTime={alert.timestamp}>{formatTime(alert.timestamp)}</time> <span aria-hidden="true">·</span> {sourceLabel(alert.dataSource)} <span aria-hidden="true">·</span> {severity}</span>
         </span>
       </div>
     );
@@ -28,10 +28,7 @@ export default function AlertPanel({ alerts, latest, historyHref, onOpenHistory,
       </header>
       {alerts.length ? (
         <AnimatedList
-          items={alerts.map(alert => ({
-            ...alert,
-            ariaLabel: `${alert.message}. ${formatTime(alert.timestamp)}. ${sourceLabel(alert.dataSource)}. ${alert.severity} severity.`
-          }))}
+          items={alerts}
           selectedId={inspectedEvent}
           onItemSelect={alert => onInspectEvent(alert)}
           renderItem={renderEvent}

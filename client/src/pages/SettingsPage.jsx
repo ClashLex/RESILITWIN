@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import ActionButton from '../components/ActionButton.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import Icon from '../components/Icon.jsx';
@@ -25,6 +25,7 @@ function Panel({ number, title, icon, children }) {
 }
 
 export default function SettingsPage({ machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave }) {
+  const modeId = useId();
   const { theme, appearance, setAppearance } = useTheme();
   const [confirmReload, setConfirmReload] = useState(false);
   const connected = deviceStatus === 'connected';
@@ -62,14 +63,16 @@ export default function SettingsPage({ machine, liveMode, onToggleLiveMode, devi
           <p className="settings-panel-copy">Choose live device readings or server simulation for all assets. Devices that connect without specifying an asset use the target shown below.</p>
           <div className="settings-ingest">
             <div>
-              <strong>Live device mode</strong>
+              <strong id={`${modeId}-label`}>Live device mode</strong>
               <small className="settings-mode-context">Current asset: {machine}</small>
-              <small role="status">{modeBusy ? 'Applying change…' : deviceText}</small>
+              <small id={`${modeId}-status`} role="status">{modeBusy ? 'Applying change…' : deviceText}</small>
             </div>
             <DeviceModeToggle
               liveMode={liveMode}
               modeBusy={modeBusy}
               onToggleLiveMode={onToggleLiveMode}
+              ariaLabelledBy={`${modeId}-label`}
+              ariaDescribedBy={`${modeId}-status`}
             />
           </div>
         </Panel>

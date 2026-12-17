@@ -393,7 +393,9 @@ export default function Stepper({
           const number = index + 1;
           const status = !navigation && (completed || number < current) ? 'complete' : number === current ? 'active' : 'upcoming';
           const title = entry.props.title;
-          const text = title && (navigation || !(tight && !rail)) && (
+          const hasVisibleTitle = Boolean(title && (navigation || !(tight && !rail)));
+          const fallbackLabel = typeof title === 'string' ? `Step ${number}: ${title}` : `Step ${number}`;
+          const text = hasVisibleTitle && (
             <span className="stepper__text">
               <span
                 ref={element => {
@@ -428,7 +430,7 @@ export default function Stepper({
                 className="stepper__segment"
                 data-status={status}
                 href={entry.props.href}
-                aria-label={typeof title === 'string' ? `Step ${number}: ${title}` : `Step ${number}`}
+                aria-label={hasVisibleTitle ? undefined : fallbackLabel}
                 aria-current={number === current ? 'step' : undefined}
                 onClick={() => go(number)}
               >
@@ -444,7 +446,7 @@ export default function Stepper({
               type="button"
               className="stepper__segment"
               data-status={status}
-              aria-label={typeof title === 'string' ? `Step ${number}: ${title}` : `Step ${number}`}
+              aria-label={hasVisibleTitle ? undefined : fallbackLabel}
               aria-current={number === current ? 'step' : undefined}
               disabled={!reachable(number)}
               onClick={() => go(number)}

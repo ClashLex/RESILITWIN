@@ -6,7 +6,9 @@ export default function DeviceModeToggle({
   liveMode,
   modeBusy = false,
   onToggleLiveMode,
-  label = 'Toggle live device mode'
+  label = 'Live device mode',
+  ariaLabelledBy,
+  ariaDescribedBy
 }) {
   return (
     <BellToggle
@@ -14,6 +16,8 @@ export default function DeviceModeToggle({
       offLabel="OFF"
       onLabel="ON"
       label={label}
+      ariaLabelledBy={ariaLabelledBy}
+      ariaDescribedBy={ariaDescribedBy}
       disabled={modeBusy}
       onChange={onToggleLiveMode}
       className="device-mode-toggle"

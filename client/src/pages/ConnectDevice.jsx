@@ -619,6 +619,7 @@ function WiringDiagram({ wiring }) {
    Settings switch (there is no mode switch in the navbar).
 ══════════════════════════════════════════════════════════ */
 export default function ConnectDevice({ deviceStatus, liveMode, machine, onToggleLiveMode, modeBusy } = {}) {
+  const modeControlId = useId();
   const [device, setDevice] = useState('rpi');
   const tabRefs = useRef([]);
   const wiring = WIRING[device] ?? WIRING.rpi;
@@ -920,10 +921,19 @@ export default function ConnectDevice({ deviceStatus, liveMode, machine, onToggl
             </p>
             {onToggleLiveMode && (
               <div className="dg-mode-control">
-                <span className="dg-mode-control-label">
-                  {modeBusy ? 'Switching data source' : liveMode ? 'Live device mode' : 'Simulation mode'}
-                </span>
-                <DeviceModeToggle liveMode={liveMode} modeBusy={modeBusy} onToggleLiveMode={onToggleLiveMode} />
+                <div className="dg-mode-control-copy">
+                  <span id={`${modeControlId}-label`} className="dg-mode-control-label">Live device mode</span>
+                  <span id={`${modeControlId}-status`} className="dg-mode-control-status" role="status">
+                    {modeBusy ? 'Switching data source' : liveMode ? 'Live device active' : 'Simulation mode'}
+                  </span>
+                </div>
+                <DeviceModeToggle
+                  liveMode={liveMode}
+                  modeBusy={modeBusy}
+                  onToggleLiveMode={onToggleLiveMode}
+                  ariaLabelledBy={`${modeControlId}-label`}
+                  ariaDescribedBy={`${modeControlId}-status`}
+                />
               </div>
             )}
           </div>

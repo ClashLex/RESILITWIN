@@ -385,9 +385,15 @@
   display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
   margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--dg-line);
 }
+.dg-mode-control-copy {
+  display: flex; flex-direction: column; gap: 2px;
+}
 .dg-mode-control-label {
   font-family: var(--dg-mono); font-size: 11px; font-weight: 700;
   letter-spacing: 0.12em; text-transform: uppercase; color: var(--dg-text);
+}
+.dg-mode-control-status {
+  font-size: 12px; color: var(--dg-muted);
 }
 
 /* ── 05 Setup timeline ────────────────────────────────────── */
