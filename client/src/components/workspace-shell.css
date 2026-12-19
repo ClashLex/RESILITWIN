@@ -3,33 +3,41 @@
 .app-header-inner,
 .app-main { width: min(100%, 1460px); margin-inline: auto; padding-inline: clamp(14px, 2.8vw, 44px); }
 .app-header-inner { display: flex; align-items: center; justify-content: space-between; min-height: 59px; gap: 12px; }
-.app-brand { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; gap: 8px; color: var(--text); text-decoration: none; }
+.app-brand { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; min-height: 44px; gap: 8px; color: var(--text); text-decoration: none; border-radius: 6px; }
 .app-brand strong { font-size: 19px; font-weight: 850; letter-spacing: -.06em; white-space: nowrap; }
 .app-brand-mark { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; color: var(--accent-ink); background: var(--accent); border-radius: 6px; }
 .app-brand-mark img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
 .asset-navigation .pill-nav__toggle { min-width: 44px; min-height: 44px; }
 .app-actions { display: flex; align-items: center; justify-content: flex-end; flex: 0 0 auto; gap: 8px; min-width: 0; }
-.app-assistant { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 10px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; font-weight: 760; }
+.app-assistant { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 9px; color: var(--text); background: var(--surface); border: 1px solid var(--control-line); border-radius: 6px; font-size: 12px; font-weight: 760; }
 .app-assistant:hover { background: var(--surface-raised); }
 .app-assistant small { font: 600 10px var(--mono); }
-.app-settings-link {
+.app-action-icon {
   display: inline-grid;
   place-items: center;
   min-width: 44px;
   min-height: 44px;
+  padding: 0;
   color: var(--text);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 6px;
   text-decoration: none;
 }
-.app-settings-link:hover { background: var(--surface-raised); }
-.app-settings-link[aria-current="page"] {
-  color: var(--accent-ink);
+.app-action-icon:hover { background: var(--surface-raised); }
+.app-action-icon[aria-current="page"] {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-ink);
 }
-.app-settings-link[aria-current="page"]:hover { background: var(--accent); }
+.app-action-icon[aria-current="page"]:hover { background: var(--accent); }
+.app-header .app-brand:focus-visible,
+.app-header .app-assistant:focus-visible,
+.app-header .app-theme-button:focus-visible,
+.app-action-icon:focus-visible {
+  outline: 2px solid var(--focus-ring-outer);
+  outline-offset: 2px;
+}
 .app-theme-button {
   display: grid;
   place-items: center;
@@ -60,7 +68,10 @@
 .app-loading { display: flex; gap: 8px; align-items: center; color: var(--muted); padding-block: 28px; }
 .app-notice { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-inline-start: 3px solid var(--control-line); background: var(--surface); min-height: 44px; padding: 6px 11px; margin-bottom: 11px; border-radius: 5px; color: var(--text); }
 .app-notice > button { margin-inline-start: auto; }
+.device-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.device-topbar .asset-breadcrumb { padding-bottom: 0; }
 .device-target { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-bottom: 8px; }
+.device-topbar .device-target { margin-bottom: 0; margin-inline-start: auto; }
 .device-target > span { color: var(--muted); font-size: 12px; }
 
 .asset-context { margin-bottom: 16px; }
@@ -93,7 +104,6 @@
 }
 
 @media (max-width: 620px) {
-  .app-brand { min-height: 44px; }
   .app-actions { gap: 4px; }
   .app-assistant > span { display: none; }
   .app-assistant { min-width: 44px; min-height: 44px; padding: 5px; }

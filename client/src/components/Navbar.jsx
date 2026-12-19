@@ -4,6 +4,7 @@ import ThemeSwitch from './ThemeSwitch.jsx';
 import { activateWorkspaceLink } from '../utils/workspaceLocation.js';
 
 export default function Navbar({ view, hrefForView, onNavigate, onOpenAssistant, unreadCount, theme, toggleTheme }) {
+  const isHome = view === 'fleet';
   const fleetHref = hrefForView('fleet');
   const settingsHref = hrefForView('settings');
 
@@ -11,6 +12,7 @@ export default function Navbar({ view, hrefForView, onNavigate, onOpenAssistant,
     <header className="app-header">
       <div className="app-header-inner">
         <a className="app-brand" href={fleetHref} aria-label="ResiliTwin home"
+          aria-current={isHome ? 'page' : undefined}
           onClick={event => activateWorkspaceLink(event, () => onNavigate('fleet'))}>
           <span className="app-brand-mark"><img src="/resilitwin.svg" alt="" width="30" height="30" /></span>
           <strong>ResiliTwin</strong>
@@ -24,7 +26,7 @@ export default function Navbar({ view, hrefForView, onNavigate, onOpenAssistant,
             </button>
           )}
           <a
-            className="app-settings-link"
+            className="app-action-icon app-settings-link"
             href={settingsHref}
             aria-label="Settings"
             title="Settings"

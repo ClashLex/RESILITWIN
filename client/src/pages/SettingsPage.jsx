@@ -26,7 +26,8 @@ function Panel({ number, title, icon, children }) {
 }
 
 export default function SettingsPage({
-  machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave, devicesHref = '/devices', onOpenDevices,
+  machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave,
+  overviewHref, onOpenOverview, deviceHref, onOpenDevice,
 }) {
   const modeId = useId();
   const { theme, appearance, setAppearance } = useTheme();
@@ -36,6 +37,18 @@ export default function SettingsPage({
 
   return (
     <div className="instrument-settings">
+      {overviewHref && (
+        <nav className="asset-breadcrumb" aria-label="Breadcrumb">
+          <a
+            href={overviewHref}
+            onClick={event => onOpenOverview && activateWorkspaceLink(event, onOpenOverview)}
+          >
+            Overview
+          </a>
+          <Icon name="chevron" size={12} />
+          <span aria-current="page">Settings</span>
+        </nav>
+      )}
       <header className="workspace-heading settings-heading">
         <div>
           <h1>Preferences</h1>
@@ -78,19 +91,20 @@ export default function SettingsPage({
               ariaDescribedBy={`${modeId}-status`}
             />
           </div>
-          <div className="settings-device-setup">
-            <div>
-              <h3>Hardware setup</h3>
-              <p className="settings-panel-copy">View wiring steps and connect a Raspberry Pi, ESP32, or NodeMCU board.</p>
+          {deviceHref && (
+            <div className="settings-device-guide">
+              <p className="settings-panel-copy">Need wiring diagrams, libraries, or board firmware for {machine}?</p>
+              <a
+                className="button settings-device-link"
+                href={deviceHref}
+                onClick={event => onOpenDevice && activateWorkspaceLink(event, onOpenDevice)}
+              >
+                <Icon name="device" size={16} />
+                Device setup guide
+                <Icon name="arrow" size={14} />
+              </a>
             </div>
-            <a
-              className="button settings-device-link"
-              href={devicesHref}
-              onClick={onOpenDevices ? event => activateWorkspaceLink(event, onOpenDevices) : undefined}
-            >
-              <Icon name="device" size={16} /> Device setup
-            </a>
-          </div>
+          )}
         </Panel>
 
         <Panel number="03" icon="shield" title="Session access">
