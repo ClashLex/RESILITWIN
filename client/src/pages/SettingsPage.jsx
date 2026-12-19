@@ -3,6 +3,7 @@ import ActionButton from '../components/ActionButton.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import Icon from '../components/Icon.jsx';
 import DeviceModeToggle from '../components/DeviceModeToggle.jsx';
+import { activateWorkspaceLink } from '../utils/workspaceLocation.js';
 import OperatorAccess from './OperatorAccess.jsx';
 import './settings-controls.css';
 
@@ -24,7 +25,10 @@ function Panel({ number, title, icon, children }) {
   );
 }
 
-export default function SettingsPage({ machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave }) {
+export default function SettingsPage({
+  machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave,
+  overviewHref, onOpenOverview, deviceHref, onOpenDevice,
+}) {
   const modeId = useId();
   const { theme, appearance, setAppearance } = useTheme();
   const [confirmReload, setConfirmReload] = useState(false);
@@ -33,6 +37,18 @@ export default function SettingsPage({ machine, liveMode, onToggleLiveMode, devi
 
   return (
     <div className="instrument-settings">
+      {overviewHref && (
+        <nav className="asset-breadcrumb" aria-label="Breadcrumb">
+          <a
+            href={overviewHref}
+            onClick={event => onOpenOverview && activateWorkspaceLink(event, onOpenOverview)}
+          >
+            Overview
+          </a>
+          <Icon name="chevron" size={12} />
+          <span aria-current="page">Settings</span>
+        </nav>
+      )}
       <header className="workspace-heading settings-heading">
         <div>
           <h1>Preferences</h1>
@@ -75,6 +91,20 @@ export default function SettingsPage({ machine, liveMode, onToggleLiveMode, devi
               ariaDescribedBy={`${modeId}-status`}
             />
           </div>
+          {deviceHref && (
+            <div className="settings-device-guide">
+              <p className="settings-panel-copy">Need wiring diagrams, libraries, or board firmware for {machine}?</p>
+              <a
+                className="button settings-device-link"
+                href={deviceHref}
+                onClick={event => onOpenDevice && activateWorkspaceLink(event, onOpenDevice)}
+              >
+                <Icon name="device" size={16} />
+                Device setup guide
+                <Icon name="arrow" size={14} />
+              </a>
+            </div>
+          )}
         </Panel>
 
         <Panel number="03" icon="shield" title="Session access">
