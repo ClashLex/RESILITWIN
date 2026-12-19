@@ -115,7 +115,8 @@ export default function App() {
                 onToggleLiveMode={toggleMode} modeBusy={modeBusy} />
             </>}
             {view === 'settings' && <SettingsPage machine={machine} liveMode={mode.liveMode} onToggleLiveMode={toggleMode}
-              deviceStatus={deviceStatus} modeBusy={modeBusy} onTokenSave={() => setNotice('')} />}
+              deviceStatus={deviceStatus} modeBusy={modeBusy} onTokenSave={() => setNotice('')}
+              devicesHref={hrefFor('device')} onOpenDevices={() => navigate('device')} />}
           </Suspense>
         </main>
       </div>

@@ -3,6 +3,7 @@ import ActionButton from '../components/ActionButton.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import Icon from '../components/Icon.jsx';
 import DeviceModeToggle from '../components/DeviceModeToggle.jsx';
+import { activateWorkspaceLink } from '../utils/workspaceLocation.js';
 import OperatorAccess from './OperatorAccess.jsx';
 import './settings-controls.css';
 
@@ -24,7 +25,9 @@ function Panel({ number, title, icon, children }) {
   );
 }
 
-export default function SettingsPage({ machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave }) {
+export default function SettingsPage({
+  machine, liveMode, onToggleLiveMode, deviceStatus, modeBusy, onTokenSave, devicesHref = '/devices', onOpenDevices,
+}) {
   const modeId = useId();
   const { theme, appearance, setAppearance } = useTheme();
   const [confirmReload, setConfirmReload] = useState(false);
@@ -74,6 +77,19 @@ export default function SettingsPage({ machine, liveMode, onToggleLiveMode, devi
               ariaLabelledBy={`${modeId}-label`}
               ariaDescribedBy={`${modeId}-status`}
             />
+          </div>
+          <div className="settings-device-setup">
+            <div>
+              <h3>Hardware setup</h3>
+              <p className="settings-panel-copy">View wiring steps and connect a Raspberry Pi, ESP32, or NodeMCU board.</p>
+            </div>
+            <a
+              className="button settings-device-link"
+              href={devicesHref}
+              onClick={onOpenDevices ? event => activateWorkspaceLink(event, onOpenDevices) : undefined}
+            >
+              <Icon name="device" size={16} /> Device setup
+            </a>
           </div>
         </Panel>
 
