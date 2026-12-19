@@ -70,6 +70,7 @@ export default function Navbar({ view, hrefForView, onNavigate, onOpenAssistant,
     <header className={`app-header${isHome ? ' app-header-home' : ''}`}>
       <div className="app-header-inner">
         <a className="app-brand" href={fleetHref} aria-label="ResiliTwin home"
+          aria-current={isHome ? 'page' : undefined}
           onClick={event => activateWorkspaceLink(event, () => onNavigate('fleet'))}>
           <span className="app-brand-mark"><img src="/resilitwin.svg" alt="" width="30" height="30" /></span>
           <strong>ResiliTwin</strong>
