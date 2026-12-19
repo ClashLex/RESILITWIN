@@ -320,7 +320,7 @@ const SETUP_STEPS = [
   { n: '02', title: 'Replace YOUR_PC_IP in code', cmd: null,                    note: 'Copying from this page fills in /ws?machine=<asset> (for example ws://192.168.1.42:3001/ws?machine=Motor%20MK7). Append &token=YOUR_DEVICE_TOKEN only if device ingest requires one.' },
   { n: '03', title: 'Same LAN check',              cmd: null,                    note: 'Put the PC and device on the same local network. ESP32/ESP8266 boards use 2.4 GHz WiFi; keep the router, PC, and board on the LAN.' },
   { n: '04', title: 'Flash code to device',        cmd: null,                    note: 'ESP boards: open Serial Monitor at 115200 baud. Raspberry Pi: run the sketch in a terminal and watch its printed output.' },
-  { n: '05', title: 'Enable live device mode',     cmd: null,                    note: 'Use the Live device mode switch at the top of this section or in Settings → Data source. The left navbar (Devices / Settings) only changes page — it has no mode switch.' },
+  { n: '05', title: 'Enable live device mode',     cmd: null,                    note: 'Use the Live device mode switch at the top of this section or in Settings → Device and server mode.' },
 ];
 
 /* Five-step sequence navigation (React Bits Stepper, navigation mode).
@@ -616,7 +616,7 @@ function WiringDiagram({ wiring }) {
      modeBusy         — disables that switch while a mode change is in flight
    Every prop is optional: with none supplied the read-out strip
    falls back to "not reported" wording and step 05 points to the
-   Settings switch (there is no mode switch in the navbar).
+   Settings → Device and server mode switch.
 ══════════════════════════════════════════════════════════ */
 export default function ConnectDevice({ deviceStatus, liveMode, machine, onToggleLiveMode, modeBusy } = {}) {
   const modeControlId = useId();
@@ -916,8 +916,7 @@ export default function ConnectDevice({ deviceStatus, liveMode, machine, onToggl
             <p>
               The server automatically handles both <strong>simulation mode</strong> (demo data)
               and <strong>live device mode</strong> (incoming device data). Enable live device mode
-              {onToggleLiveMode ? ' with the switch below or' : ''} in <strong>Settings → Data source</strong> —
-              the Devices/Settings navbar items only change page.
+              {onToggleLiveMode ? ' with the switch below or' : ''} in <strong>Settings → Device and server mode</strong>.
             </p>
             {onToggleLiveMode && (
               <div className="dg-mode-control">

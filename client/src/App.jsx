@@ -11,7 +11,7 @@ import useWorkspaceMode from './hooks/useWorkspaceMode.js';
 import useWorkspaceNavigation from './hooks/useWorkspaceNavigation.js';
 import { buildSnapshot } from './utils/buildSnapshot.js';
 import { sourceLabel } from './utils/telemetry.js';
-import { ASSET_VIEWS, isAssetView, WORKSPACE_VIEWS } from './utils/workspaceLocation.js';
+import { ASSET_VIEWS, activateWorkspaceLink, isAssetView, WORKSPACE_VIEWS } from './utils/workspaceLocation.js';
 import { useTheme } from './context/ThemeContext.jsx';
 import './components/workspace-shell.css';
 
@@ -30,6 +30,22 @@ function Notice({ children, icon = 'info', onDismiss }) {
         <Icon name="close" size={16} />
       </ActionButton>}
     </div>
+  );
+}
+
+function DeviceViewWrapper({ overviewHref, onOpenOverview, pickerProps, children }) {
+  return (
+    <>
+      <div className="device-topbar">
+        <nav className="asset-breadcrumb" aria-label="Breadcrumb">
+          <a href={overviewHref} onClick={event => activateWorkspaceLink(event, onOpenOverview)}>Overview</a>
+          <Icon name="chevron" size={12} />
+          <span aria-current="page">Devices</span>
+        </nav>
+        <div className="device-target"><span>Target asset</span><AssetPicker {...pickerProps} /></div>
+      </div>
+      {children}
+    </>
   );
 }
 
@@ -109,13 +125,16 @@ export default function App() {
             {view === 'twin' && <TwinInspection sensorData={latest} status={latest?.status} theme={theme} machine={machine} stale={stale} />}
             {view === 'analytics' && <PredictiveAnalytics key={machine} latest={latest} history={history} allAlerts={allAlerts} machine={machine}
               focusEvents={route.eventHistory} focusEventId={route.eventId} stale={stale} />}
-            {view === 'device' && <>
-              <div className="device-target"><span>Target asset</span><AssetPicker {...pickerProps} /></div>
-              <ConnectDevice deviceStatus={deviceStatus} liveMode={mode.liveMode} machine={machine}
-                onToggleLiveMode={toggleMode} modeBusy={modeBusy} />
-            </>}
+            {view === 'device' && (
+              <DeviceViewWrapper overviewHref={hrefFor('fleet')} onOpenOverview={() => navigate('fleet')} pickerProps={pickerProps}>
+                <ConnectDevice deviceStatus={deviceStatus} liveMode={mode.liveMode} machine={machine}
+                  onToggleLiveMode={toggleMode} modeBusy={modeBusy} />
+              </DeviceViewWrapper>
+            )}
             {view === 'settings' && <SettingsPage machine={machine} liveMode={mode.liveMode} onToggleLiveMode={toggleMode}
-              deviceStatus={deviceStatus} modeBusy={modeBusy} onTokenSave={() => setNotice('')} />}
+              deviceStatus={deviceStatus} modeBusy={modeBusy} onTokenSave={() => setNotice('')}
+              overviewHref={hrefFor('fleet')} onOpenOverview={() => navigate('fleet')}
+              deviceHref={hrefFor('device')} onOpenDevice={() => navigate('device')} />}
           </Suspense>
         </main>
       </div>
